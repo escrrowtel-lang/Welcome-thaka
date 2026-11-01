@@ -18,6 +18,7 @@ import {
 import { createBroadcastDraft, cancelDraft, getBroadcast } from '../../db/repositories/broadcasts.js';
 import { countRecipients } from '../../db/repositories/users.js';
 import { currentSchemaVersion } from '../../db/database.js';
+import { getStartMessage, setStartMessage, resetStartMessage, renderStartMessage, DEFAULT_START_TEXT } from '../../services/startMessage.js';
 import { buildTemplateVars, sendWelcomeDm } from '../../services/welcome.js';
 import { storeWelcomeImage, clearWelcomeImage, largestPhotoFileId } from '../../services/media.js';
 import {
@@ -109,6 +110,20 @@ export function createAdminHandlers({ db, api, logger, config, runner, adminStat
 
     if (state.kind === 'add') {
       return addChatFromMessage(adminId, chatId, msg);
+    }
+
+    if (state.kind === 'start_msg') {
+      if (text === '-') {
+        resetStartMessage(db);
+        adminState.clear(adminId);
+        return send(chatId, 'Start message reset to the default.', keyboards.backToMenu());
+      }
+      const value = validateText(text, LIMITS.WELCOME_TEXT, 'Start message');
+      setStartMessage(db, value);
+      adminState.clear(adminId);
+      logger.info('start message updated');
+      await send(chatId, 'Start message saved. This is what users will see:');
+      return send(chatId, renderStartMessage(db, msg.from), keyboards.backToMenu());
     }
 
     const dest = getActiveById(db, state.destId ?? -1);
@@ -310,6 +325,9 @@ export function createAdminHandlers({ db, api, logger, config, runner, adminStat
         }
         adminState.set(adminId, { kind: 'broadcast' });
         return send(chatId, texts.promptBroadcast(), keyboards.cancelInput());
+      case 'start':
+        adminState.set(adminId, { kind: 'start_msg' });
+        return send(chatId, texts.promptStart(getStartMessage(db) ?? DEFAULT_START_TEXT), keyboards.cancelInput());
       case 'help':
         return send(chatId, texts.help({
           botUsername: botInfo.username,

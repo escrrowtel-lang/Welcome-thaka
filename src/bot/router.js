@@ -6,11 +6,9 @@
 
 import { handleJoinRequest } from '../services/welcome.js';
 import { upsertBotUser } from '../db/repositories/users.js';
+import { renderStartMessage } from '../services/startMessage.js';
 
-const NON_ADMIN_WELCOME = [
-  'Hello. This bot sends a welcome message when you request to join a group or channel it manages.',
-  'It does not approve or decline requests. Administrators handle those in Telegram.',
-].join('\n');
+
 
 export function createRouter({ db, api, logger, admin, now = Date.now }) {
   return async function route(update) {
@@ -30,7 +28,7 @@ export function createRouter({ db, api, logger, admin, now = Date.now }) {
 
       upsertBotUser(db, { userId: msg.from.id, username: msg.from.username ?? null, now: now() });
       if ((msg.text ?? '').trim().startsWith('/start')) {
-        await api.call('sendMessage', { chat_id: msg.chat.id, text: NON_ADMIN_WELCOME }).catch((err) => {
+        await api.call('sendMessage', { chat_id: msg.chat.id, text: renderStartMessage(db, msg.from) }).catch((err) => {
           logger.warn('could not reply to /start', { error: err });
         });
       }

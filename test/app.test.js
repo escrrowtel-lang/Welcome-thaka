@@ -225,3 +225,46 @@ test('the admin check is exact and rejects lookalike IDs', async () => {
 });
 
 void updateDestination;
+
+test('admin can edit the /start message; visitors receive it rendered per user', async () => {
+  const { api, app, db } = build();
+  await app.handleUpdate(callback('start'));
+  await app.handleUpdate(adminMessage('Welcome {first_name}! Your request is pending.'));
+  api.calls.length = 0;
+  await app.handleUpdate(userMessage('/start', 7100));
+  const sent = api.calls.find((c) => c.method === 'sendMessage');
+  assert.equal(String(sent.params.chat_id), '7100');
+  assert.equal(sent.params.text, 'Welcome Visitor! Your request is pending.');
+  assert.equal(db.prepare("SELECT value FROM settings WHERE key = 'start_message'").get().value,
+    'Welcome {first_name}! Your request is pending.');
+});
+
+test('sending "-" restores the default /start message', async () => {
+  const { api, app, db } = build();
+  await app.handleUpdate(callback('start'));
+  await app.handleUpdate(adminMessage('Custom'));
+  await app.handleUpdate(callback('start'));
+  await app.handleUpdate(adminMessage('-'));
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM settings WHERE key = 'start_message'").get().n, 0);
+  api.calls.length = 0;
+  await app.handleUpdate(userMessage('/start', 7101));
+  const sent = api.calls.find((c) => c.method === 'sendMessage');
+  assert.match(sent.params.text, /does not approve or decline requests/);
+});
+
+test('non-admins cannot open the start-message editor or change it', async () => {
+  const { db, api, app } = build();
+  await app.handleUpdate(callback('start', 5555));
+  await app.handleUpdate(userMessage('Hijack text', 5555));
+  const texts = api.calls.filter((c) => c.method === 'sendMessage').map((c) => c.params.text ?? '');
+  assert.ok(texts.every((t) => !t.includes('Send the message users get')), 'editor prompt never reached a non-admin');
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM settings WHERE key = 'start_message'").get().n, 0);
+});
+
+test('start message longer than the limit is refused with a clear error', async () => {
+  const { db, api, app } = build();
+  await app.handleUpdate(callback('start'));
+  await app.handleUpdate(adminMessage('x'.repeat(1001)));
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM settings WHERE key = 'start_message'").get().n, 0);
+  assert.match(api.calls.at(-1).params.text, /1000 characters or fewer/);
+});

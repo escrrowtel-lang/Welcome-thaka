@@ -8,3 +8,7 @@ export function setSetting(db, key, value) {
               ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
     .run(key, String(value));
 }
+
+export function deleteSetting(db, key) {
+  db.prepare('DELETE FROM settings WHERE key = ?').run(key);
+}

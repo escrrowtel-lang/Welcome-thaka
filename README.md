@@ -92,6 +92,7 @@ Send `/admin` to the bot from the `ADMIN_ID` account. Other accounts get no acce
 - **Recent requests**: the latest 15 join requests with DM outcome.
 - **Destinations**: enable or disable, set welcome text (`-` restores the default), set or clear the welcome image, set the link and button (`https://… | Label`, or `-` to remove), preview the DM to yourself, view stats, remove.
 - **Broadcast**: send text or a photo, review the preview, then confirm or cancel. Only users who have messaged the bot privately receive broadcasts.
+- **Start message**: the text users receive when they send `/start` to the bot. Supports `{first_name}`, `{last_name}`, `{full_name}`, `{username}`. Send `-` to restore the default.
 - **Status & setup**: bot identity, destination count, schema version, and setup reminders.
 
 `/cancel` leaves any input step.

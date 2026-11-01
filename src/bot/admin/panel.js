@@ -12,6 +12,7 @@ export const keyboards = {
       [btn('📊 Statistics', 'stats'), btn('🧾 Recent requests', 'hist')],
       [btn('🧩 Destinations', 'dests'), btn('➕ Add destination', 'add')],
       [btn('📣 Broadcast', 'bc'), btn('ℹ️ Status & setup', 'help')],
+      [btn('👋 Start message', 'start')],
     ],
   }),
 
@@ -145,6 +146,15 @@ export const texts = {
     '• forward any message from the group or channel to this chat.',
     '',
     'The bot must already be an administrator there with "Invite Users via Link" permission.',
+  ].join('\n'),
+
+  promptStart: (current) => [
+    'Send the message users get when they send /start to this bot.',
+    `Placeholders: {first_name} {last_name} {full_name} {username}`,
+    'Send "-" to restore the default. Plain text, up to 1000 characters.',
+    '',
+    'Current message:',
+    current ?? '(default)',
   ].join('\n'),
 
   promptBroadcast: () => [
