@@ -1,0 +1,41 @@
+# systemd unit for the Welcome Thaka bot.
+# Install steps are in README.md ("Deploy on a Linux VPS").
+# Adjust ExecStart if `which node` is not /usr/bin/node.
+
+[Unit]
+Description=Welcome Thaka Telegram join-request bot
+Documentation=file:///opt/welcome-thaka/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=welcome-bot
+Group=welcome-bot
+WorkingDirectory=/opt/welcome-thaka
+# Holds BOT_TOKEN and ADMIN_ID. Must be readable by the service user only (mode 0640, group welcome-bot).
+EnvironmentFile=/etc/welcome-thaka/bot.env
+ExecStart=/usr/bin/node /opt/welcome-thaka/src/index.js
+Restart=always
+RestartSec=5
+# Allow a broadcast in progress to finish during a normal stop.
+TimeoutStopSec=120
+KillSignal=SIGTERM
+
+# Persistent state (SQLite database and backups) lives in /var/lib/welcome-thaka.
+StateDirectory=welcome-thaka
+StateDirectoryMode=0750
+
+# Hardening: the service can write only to its state directory.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/welcome-thaka
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=welcome-thaka
+
+[Install]
+WantedBy=multi-user.target

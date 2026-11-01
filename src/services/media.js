@@ -1,0 +1,59 @@
+// Welcome-image storage. The database holds only Telegram file IDs and message
+// references, never image bytes.
+//
+// If BACKUP_CHANNEL_ID is set, the image is copied into that private channel,
+// and the resulting message ID is stored so the image can be re-sent later.
+// If the backup fails, the image is still saved by file_id and the admin is
+// told the backup did not happen.
+
+import { updateDestination } from '../db/repositories/destinations.js';
+import { classifyError } from '../telegram/errors.js';
+
+/** Returns the largest photo size's file_id from a Telegram photo array. */
+export function largestPhotoFileId(photoSizes) {
+  if (!Array.isArray(photoSizes) || photoSizes.length === 0) return null;
+  const largest = photoSizes.reduce((best, p) => ((p.file_size ?? 0) >= (best.file_size ?? 0) ? p : best));
+  return largest.file_id ?? null;
+}
+
+/**
+ * @returns {Promise<{ok: boolean, backedUp: boolean, error: string | null, destination: object}>}
+ */
+export async function storeWelcomeImage({ db, api, logger, config, destinationId, photoFileId, now = Date.now() }) {
+  let backupChatId = null;
+  let backupMessageId = null;
+  let error = null;
+
+  if (config.backupChannelId) {
+    try {
+      const message = await api.call('sendPhoto', {
+        chat_id: config.backupChannelId,
+        photo: photoFileId,
+        caption: `Welcome image for destination #${destinationId}`,
+      });
+      backupChatId = String(config.backupChannelId);
+      backupMessageId = message.message_id;
+    } catch (err) {
+      const c = classifyError(err);
+      error = `Backup channel copy failed (${c.reason}). The image was saved without a backup.`;
+      logger.warn('welcome image backup failed', { destination_id: destinationId, reason: c.reason });
+    }
+  }
+
+  const destination = updateDestination(db, destinationId, {
+    welcome_image_file_id: photoFileId,
+    welcome_image_backup_chat_id: backupChatId,
+    welcome_image_backup_message_id: backupMessageId,
+  }, now);
+
+  return { ok: true, backedUp: backupMessageId !== null, error, destination };
+}
+
+/** Clears the image reference. The backup copy, if any, is left in place. */
+export function clearWelcomeImage({ db, destinationId, now = Date.now() }) {
+  return updateDestination(db, destinationId, {
+    welcome_image_file_id: null,
+    welcome_image_backup_chat_id: null,
+    welcome_image_backup_message_id: null,
+  }, now);
+}

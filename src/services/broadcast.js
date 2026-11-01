@@ -1,0 +1,120 @@
+// Broadcast execution. Only one broadcast runs at a time. Recipients are users
+// who have messaged the bot privately (bot_users), so the bot never messages
+// arbitrary IDs. Sends are paced by BROADCAST_PER_SECOND and retried once after
+// a 429 response. Users who have blocked the bot are marked and skipped later.
+
+import { classifyError, DELIVERY_REASONS } from '../telegram/errors.js';
+import {
+  claimForSending,
+  finishBroadcast,
+  getBroadcast,
+  updateBroadcastProgress,
+} from '../db/repositories/broadcasts.js';
+import { countRecipients, markBlocked, recipientBatch } from '../db/repositories/users.js';
+
+export const BATCH_SIZE = 25;
+const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export class BroadcastRunner {
+  /**
+   * @param {object} deps
+   * @param {import('node:sqlite').DatabaseSync} deps.db
+   * @param {{call: Function}} deps.api
+   * @param {object} deps.logger
+   * @param {number} deps.perSecond
+   * @param {(ms: number) => Promise<void>} [deps.sleep]
+   * @param {() => number} [deps.now]
+   */
+  constructor({ db, api, logger, perSecond, sleep = defaultSleep, now = Date.now }) {
+    this.db = db;
+    this.api = api;
+    this.logger = logger;
+    this.gapMs = Math.ceil(1000 / perSecond);
+    this.sleep = sleep;
+    this.now = now;
+    this.active = null; // Promise for the broadcast in progress
+    this.activeId = null;
+  }
+
+  isRunning() {
+    return this.active !== null;
+  }
+
+  /**
+   * Starts a draft broadcast in the background. Returns { started, reason }.
+   * Duplicate confirmations for the same draft are rejected by the database claim.
+   */
+  start(broadcastId) {
+    if (this.active) return { started: false, reason: 'another_broadcast_running' };
+    const total = countRecipients(this.db);
+    if (!claimForSending(this.db, broadcastId, { total, now: this.now() })) {
+      return { started: false, reason: 'not_a_draft' };
+    }
+    this.activeId = broadcastId;
+    this.active = this.execute(broadcastId).finally(() => {
+      this.active = null;
+      this.activeId = null;
+    });
+    return { started: true, total, promise: this.active };
+  }
+
+  async execute(broadcastId) {
+    const broadcast = getBroadcast(this.db, broadcastId);
+    let sent = 0;
+    let failed = 0;
+    let afterUserId = '';
+    try {
+      for (;;) {
+        const batch = recipientBatch(this.db, { afterUserId, limit: BATCH_SIZE });
+        if (batch.length === 0) break;
+
+        for (const userId of batch) {
+          const ok = await this.deliver(broadcast, userId);
+          if (ok) sent += 1;
+          else failed += 1;
+          await this.sleep(this.gapMs);
+        }
+
+        afterUserId = batch[batch.length - 1];
+        updateBroadcastProgress(this.db, broadcastId, { sent, failed });
+      }
+      finishBroadcast(this.db, broadcastId, { status: 'completed', sent, failed, now: this.now() });
+      this.logger.info('broadcast completed', { broadcast_id: broadcastId, sent, failed });
+      return { sent, failed, status: 'completed' };
+    } catch (err) {
+      updateBroadcastProgress(this.db, broadcastId, { sent, failed });
+      finishBroadcast(this.db, broadcastId, { status: 'interrupted', sent, failed, now: this.now() });
+      this.logger.error('broadcast interrupted', { broadcast_id: broadcastId, error: err });
+      return { sent, failed, status: 'interrupted' };
+    }
+  }
+
+  /** Sends one message. Returns true only when Telegram confirmed delivery. */
+  async deliver(broadcast, userId) {
+    const send = () => (broadcast.kind === 'photo'
+      ? this.api.call('sendPhoto', {
+        chat_id: userId,
+        photo: broadcast.photo_file_id,
+        caption: broadcast.text ?? '',
+      })
+      : this.api.call('sendMessage', { chat_id: userId, text: broadcast.text ?? '' }));
+
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      try {
+        await send();
+        return true;
+      } catch (err) {
+        const c = classifyError(err);
+        if (c.reason === DELIVERY_REASONS.RATE_LIMITED && attempt === 1) {
+          await this.sleep(((c.retryAfter ?? 1) + 0.5) * 1000);
+          continue;
+        }
+        if (c.reason === DELIVERY_REASONS.BLOCKED) {
+          markBlocked(this.db, userId, this.now());
+        }
+        return false;
+      }
+    }
+    return false;
+  }
+}

@@ -1,0 +1,181 @@
+// Admin panel views: message texts and inline keyboards. All callback_data
+// values are kept well under Telegram's 64-byte limit.
+
+import { formatKolkata } from '../../time.js';
+import { PLACEHOLDERS, DEFAULT_WELCOME_TEXT } from '../../services/welcome.js';
+
+const btn = (text, data) => ({ text, callback_data: data });
+
+export const keyboards = {
+  mainMenu: () => ({
+    inline_keyboard: [
+      [btn('📊 Statistics', 'stats'), btn('🧾 Recent requests', 'hist')],
+      [btn('🧩 Destinations', 'dests'), btn('➕ Add destination', 'add')],
+      [btn('📣 Broadcast', 'bc'), btn('ℹ️ Status & setup', 'help')],
+    ],
+  }),
+
+  backToMenu: () => ({ inline_keyboard: [[btn('⬅️ Main menu', 'menu')]] }),
+
+  destinationList: (destinations) => ({
+    inline_keyboard: [
+      ...destinations.map((d) => [btn(`${d.enabled ? '🟢' : '⚪'} ${d.title}`.slice(0, 60), `d:${d.id}`)]),
+      [btn('⬅️ Main menu', 'menu')],
+    ],
+  }),
+
+  destinationDetail: (dest) => ({
+    inline_keyboard: [
+      [btn(dest.enabled ? '⏸ Disable' : '▶️ Enable', `d:${dest.id}:${dest.enabled ? 'off' : 'on'}`)],
+      [btn('✏️ Welcome text', `d:${dest.id}:txt`), btn('🖼 Welcome image', `d:${dest.id}:img`)],
+      [btn('🔗 Link & button', `d:${dest.id}:link`), btn('👀 Preview DM', `d:${dest.id}:prev`)],
+      [btn('🗑 Clear image', `d:${dest.id}:noimg`), btn('📊 Stats', `d:${dest.id}:stats`)],
+      [btn('🗄 Remove (archive)', `d:${dest.id}:rm`)],
+      [btn('⬅️ Destinations', 'dests'), btn('⬅️ Main menu', 'menu')],
+    ],
+  }),
+
+  confirmRemove: (id) => ({
+    inline_keyboard: [
+      [btn('Yes, remove', `d:${id}:rmok`), btn('No, go back', `d:${id}`)],
+    ],
+  }),
+
+  broadcastPreview: (id) => ({
+    inline_keyboard: [
+      [btn('✅ Send to all reachable users', `bc:ok:${id}`)],
+      [btn('✖️ Cancel', `bc:no:${id}`)],
+    ],
+  }),
+
+  cancelInput: () => ({ inline_keyboard: [[btn('✖️ Cancel', 'cancel')]] }),
+};
+
+export const texts = {
+  mainMenu: (runningBroadcast) => [
+    'Admin panel',
+    '',
+    'Each destination (group or channel, up to 5) gets a "request received" DM when someone asks to join. Requests are never approved or declined by the bot.',
+    runningBroadcast ? '\nA broadcast is currently sending.' : '',
+  ].join('\n').trim(),
+
+  stats: (s) => {
+    const line = (label, w) => `${label}: ${w.requests} requests (DM sent ${w.dmSent}, failed ${w.dmFailed})`;
+    const lines = [
+      'Statistics (Asia/Kolkata days)',
+      '',
+      line('Today', s.overall.today),
+      line('Yesterday', s.overall.yesterday),
+      line('Last 7 days', s.overall.last7),
+      line('Lifetime', s.overall.lifetime),
+      '',
+      'Per destination (lifetime):',
+    ];
+    if (s.destinations.length === 0) lines.push('No active destinations.');
+    for (const d of s.destinations) {
+      const w = d.stats.lifetime;
+      lines.push(`• ${d.title}${d.enabled ? '' : ' (disabled)'}: ${w.requests} requests, DM sent ${w.dmSent}, failed ${w.dmFailed}`);
+    }
+    return lines.join('\n');
+  },
+
+  history: (rows) => {
+    if (rows.length === 0) return 'No join requests recorded yet.';
+    const lines = ['Recent join requests (newest first)', ''];
+    for (const r of rows) {
+      const who = r.username ? `@${r.username}` : `user ${r.user_id}`;
+      const dm = r.dm_status === 'sent' ? 'DM sent'
+        : r.dm_status === 'failed' ? `DM failed (${r.dm_reason})`
+          : r.dm_status === 'skipped' ? `DM skipped (${r.dm_reason})` : 'DM pending';
+      lines.push(`${formatKolkata(r.requested_at)} · ${r.destination_title} · ${who} · ${dm}`);
+    }
+    return lines.join('\n');
+  },
+
+  destinationDetail: (dest, stats) => {
+    const image = dest.welcome_image_file_id
+      ? `set${dest.welcome_image_backup_message_id ? ' (backed up)' : ' (no backup)'}`
+      : 'none';
+    return [
+      `${dest.title}`,
+      `Chat ID: ${dest.chat_id}`,
+      `Username: ${dest.username ? '@' + dest.username : 'none'}`,
+      `Status: ${dest.enabled ? 'enabled' : 'disabled'}`,
+      `Welcome image: ${image}`,
+      `Link: ${dest.extra_url ? `${dest.button_label || 'Open'} → ${dest.extra_url}` : 'none'}`,
+      '',
+      'Welcome text:',
+      dest.welcome_text && dest.welcome_text.trim() ? dest.welcome_text : `(default) ${DEFAULT_WELCOME_TEXT}`,
+      '',
+      `Requests: today ${stats.today.requests}, last 7 days ${stats.last7.requests}, lifetime ${stats.lifetime.requests}`,
+      `DMs: sent ${stats.lifetime.dmSent}, failed ${stats.lifetime.dmFailed}`,
+    ].join('\n');
+  },
+
+  destinationStats: (dest, stats) => [
+    `${dest.title} · statistics`,
+    '',
+    `Today: ${stats.today.requests} requests (DM sent ${stats.today.dmSent}, failed ${stats.today.dmFailed})`,
+    `Yesterday: ${stats.yesterday.requests} requests (DM sent ${stats.yesterday.dmSent}, failed ${stats.yesterday.dmFailed})`,
+    `Last 7 days: ${stats.last7.requests} requests (DM sent ${stats.last7.dmSent}, failed ${stats.last7.dmFailed})`,
+    `Lifetime: ${stats.lifetime.requests} requests (DM sent ${stats.lifetime.dmSent}, failed ${stats.lifetime.dmFailed})`,
+  ].join('\n'),
+
+  placeholders: () => PLACEHOLDERS.map((p) => `{${p}}`).join(' '),
+
+  promptText: (dest) => [
+    `Send the new welcome text for ${dest.title}.`,
+    `Placeholders: ${PLACEHOLDERS.map((p) => `{${p}}`).join(' ')}`,
+    'Send "-" to restore the default text. Plain text only, up to 1000 characters.',
+    'Do not say the request is approved here: it is pending until an administrator approves it in Telegram.',
+  ].join('\n'),
+
+  promptImage: (dest) => `Send a photo to use as the welcome image for ${dest.title}. Send /cancel to stop.`,
+
+  promptLink: (dest) => [
+    `Send the link and button label for ${dest.title}, separated by |`,
+    'Example: https://example.com/rules | Read the rules',
+    'Only https links are accepted. Send "-" to remove the link and button.',
+  ].join('\n'),
+
+  promptAddDestination: () => [
+    'Send the chat for this destination. You can send:',
+    '• a username such as @mychannel (public chats only), or',
+    '• the numeric chat ID such as -1001234567890, or',
+    '• forward any message from the group or channel to this chat.',
+    '',
+    'The bot must already be an administrator there with "Invite Users via Link" permission.',
+  ].join('\n'),
+
+  promptBroadcast: () => [
+    'Send the broadcast as a text message, or as a photo with a caption.',
+    'You will see a preview and must confirm before anything is sent.',
+    'Only users who have messaged this bot privately will receive it.',
+  ].join('\n'),
+
+  broadcastPreview: (b, recipients) => [
+    `Broadcast draft #${b.id} (${b.kind}). Recipients right now: ${recipients}.`,
+    'Preview is shown above. Confirm to start sending, or cancel.',
+  ].join('\n'),
+
+  help: (info) => [
+    'Status & setup',
+    '',
+    `Bot: @${info.botUsername}`,
+    `Active destinations: ${info.activeDestinations} of ${info.maxDestinations}`,
+    `Reachable users for broadcasts: ${info.recipients}`,
+    `Backup channel: ${info.backupConfigured ? 'configured' : 'not configured (welcome images are stored by file ID only)'}`,
+    `Database schema version: ${info.schemaVersion}`,
+    '',
+    'Setup for each group or channel:',
+    '1. Add the bot as an administrator.',
+    '2. Give it "Invite Users via Link" (can_invite_users). The bot checks this before it will add a chat.',
+    '3. Turn on "Request admin approval" on the invite link you share. Join requests only exist when that setting is on.',
+    '4. Add the chat here with "Add destination".',
+    '',
+    'The bot never approves or declines requests. Approve them yourself in Telegram.',
+    'Telegram only lets the bot message a user who has started it, or within the window Telegram allows for join requests. Failed DMs are shown in statistics.',
+    '',
+    `Placeholders for welcome text: ${PLACEHOLDERS.map((p) => `{${p}}`).join(' ')}`,
+  ].join('\n'),
+};

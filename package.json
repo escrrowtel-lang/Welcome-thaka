@@ -1,0 +1,19 @@
+{
+  "name": "welcome-thaka",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Telegram join-request DM bot with up to five destinations, admin panel, statistics and broadcasts",
+  "type": "module",
+  "main": "src/index.js",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "migrate": "node src/scripts/migrate.js",
+    "migrate:status": "node src/scripts/migrate.js --status",
+    "test": "node --test test/*.test.js"
+  },
+  "license": "UNLICENSED",
+  "dependencies": {}
+}
