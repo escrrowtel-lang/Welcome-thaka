@@ -13,6 +13,7 @@ export const keyboards = {
       [btn('🧩 Destinations', 'dests'), btn('➕ Add destination', 'add')],
       [btn('📣 Broadcast', 'bc'), btn('ℹ️ Status & setup', 'help')],
       [btn('👋 Start message', 'start'), btn('🤖 Helper bots', 'bots')],
+      [btn('👥 Admins', 'admins')],
     ],
   }),
 

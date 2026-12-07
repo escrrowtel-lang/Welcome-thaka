@@ -3,6 +3,7 @@
 
 import { keyboards, texts } from './panel.js';
 import { isAdminId } from '../auth.js';
+import { isAnyAdmin } from '../../services/admins.js';
 import { buildStats, buildDestinationStats } from '../../services/stats.js';
 import { recentJoinRequests } from '../../db/repositories/joinRequests.js';
 import {
@@ -358,7 +359,7 @@ export function createAdminHandlers({ db, api, logger, config, runner, adminStat
 
   return {
     showMenu,
-    isAdmin: (userId) => isAdminId(config.adminId, userId),
+    isAdmin: (userId) => isAnyAdmin(db, config.adminId, userId),
 
     /** Private message from a user who has passed the ADMIN_ID check. */
     async onMessage(msg) {
