@@ -25,6 +25,9 @@ const EDITABLE = new Set([
   'welcome_image_backup_message_id',
   'extra_url',
   'button_label',
+  'welcome_media_type',
+  'button2_label',
+  'button2_url',
 ]);
 
 export function getById(db, id) {

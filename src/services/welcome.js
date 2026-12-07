@@ -47,28 +47,48 @@ export function buildTemplateVars({ user, chat }) {
 
 /**
  * Builds the Telegram payload for a destination's welcome message.
- * @returns {{text: string, photoFileId: string | null, replyMarkup: object | null}}
+ * Buttons, top to bottom: link 1 (if set), link 2 (if set), Share (if a
+ * target exists). The share target is the chat's public link, or link 1 when
+ * the chat has no public username.
+ * @returns {{text: string, mediaType: 'photo' | 'video' | null, mediaFileId: string | null, replyMarkup: object | null}}
  */
-export function buildWelcomePayload(dest, vars) {
+export function buildWelcomePayload(dest, vars, { chatUsername = null } = {}) {
   const template = dest.welcome_text && dest.welcome_text.trim() !== '' ? dest.welcome_text : DEFAULT_WELCOME_TEXT;
   const text = renderTemplate(template, vars);
-  const label = dest.button_label && dest.button_label.trim() !== '' ? dest.button_label.trim() : null;
-  const replyMarkup = label && isSafeHttpsUrl(dest.extra_url)
-    ? { inline_keyboard: [[{ text: label.slice(0, 40), url: dest.extra_url }]] }
+
+  const rows = [];
+  const link1 = dest.button_label && dest.button_label.trim() !== '' && isSafeHttpsUrl(dest.extra_url)
+    ? { text: dest.button_label.trim().slice(0, 40), url: dest.extra_url }
     : null;
+  const link2 = dest.button2_label && dest.button2_label.trim() !== '' && isSafeHttpsUrl(dest.button2_url)
+    ? { text: dest.button2_label.trim().slice(0, 40), url: dest.button2_url }
+    : null;
+  if (link1) rows.push([link1]);
+  if (link2) rows.push([link2]);
+
+  const shareTarget = chatUsername ? `https://t.me/${chatUsername}` : (link1 ? link1.url : null);
+  if (shareTarget) {
+    rows.push([{
+      text: '📤 Share',
+      url: `https://t.me/share/url?url=${encodeURIComponent(shareTarget)}&text=${encodeURIComponent(dest.title ?? '')}`,
+    }]);
+  }
+
+  const hasMedia = Boolean(dest.welcome_image_file_id);
   return {
     text,
-    photoFileId: dest.welcome_image_file_id || null,
-    replyMarkup,
+    mediaType: hasMedia ? (dest.welcome_media_type === 'video' ? 'video' : 'photo') : null,
+    mediaFileId: hasMedia ? dest.welcome_image_file_id : null,
+    replyMarkup: rows.length > 0 ? { inline_keyboard: rows } : null,
   };
 }
 
 /**
  * Sends the welcome DM to the requester's private chat. Never throws.
- * @returns {Promise<{status: 'sent' | 'failed', reason: string, error: string | null}>}
+ * @returns {Promise<{status: 'sent' | 'failed' | 'skipped', reason: string, error: string | null}>}
  */
-export async function sendWelcomeDm({ api, logger, dest, vars, userChatId }) {
-  const payload = buildWelcomePayload(dest, vars);
+export async function sendWelcomeDm({ api, logger, dest, vars, userChatId, chatUsername = null }) {
+  const payload = buildWelcomePayload(dest, vars, { chatUsername });
   const markup = payload.replyMarkup ? { reply_markup: payload.replyMarkup } : {};
 
   if (userChatId == null) {
@@ -77,11 +97,13 @@ export async function sendWelcomeDm({ api, logger, dest, vars, userChatId }) {
 
   let usedFallback = false;
   try {
-    if (payload.photoFileId) {
+    if (payload.mediaFileId) {
       try {
-        await api.call('sendPhoto', {
+        const method = payload.mediaType === 'video' ? 'sendVideo' : 'sendPhoto';
+        const field = payload.mediaType === 'video' ? 'video' : 'photo';
+        await api.call(method, {
           chat_id: userChatId,
-          photo: payload.photoFileId,
+          [field]: payload.mediaFileId,
           caption: truncate(payload.text, 1024),
           ...markup,
         });
@@ -93,8 +115,8 @@ export async function sendWelcomeDm({ api, logger, dest, vars, userChatId }) {
           || c.reason === DELIVERY_REASONS.RATE_LIMITED || c.reason === DELIVERY_REASONS.CHAT_UNAVAILABLE) {
           throw err;
         }
-        // Bad image reference: fall back to the text so the user still gets the message.
-        logger?.warn('welcome image failed; sending text fallback', {
+        // Bad media reference: fall back to the text so the user still gets the message.
+        logger?.warn('welcome media failed; sending text fallback', {
           destination_id: dest.id,
           reason: c.reason,
         });
@@ -157,6 +179,7 @@ export async function handleJoinRequest({ db, api, logger, botKey = null, now = 
     dest,
     vars,
     userChatId: joinRequest.user_chat_id ?? null,
+    chatUsername: joinRequest.chat?.username ?? null,
   });
 
   const row = findJoinRequest(db, { destinationId: dest.id, userId, requestedAt });

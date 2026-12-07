@@ -67,7 +67,7 @@ test('a v1 database upgrades to v2 keeping old processed updates and join reques
               VALUES (?, '42', 1000, 'sent', 1)`).run(d.id);
 
   const result = migrate(db, { databasePath: file, now: 5 });
-  assert.deepEqual(result.applied, [2]);
+  assert.deepEqual(result.applied, [2, 3]);
   assert.ok(result.backupPath && existsSync(result.backupPath), 'backup written before upgrade');
 
   const processed = db.prepare("SELECT bot_key, update_id FROM processed_updates_by_bot").all();

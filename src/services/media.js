@@ -17,19 +17,33 @@ export function largestPhotoFileId(photoSizes) {
 }
 
 /**
+ * Reads the welcome media from an admin's message.
+ * @returns {{type: 'photo' | 'video', fileId: string} | null}
+ */
+export function welcomeMediaFromMessage(msg) {
+  if (Array.isArray(msg.photo) && msg.photo.length > 0) {
+    const fileId = largestPhotoFileId(msg.photo);
+    return fileId ? { type: 'photo', fileId } : null;
+  }
+  if (msg.video?.file_id) return { type: 'video', fileId: msg.video.file_id };
+  return null;
+}
+
+/**
  * @returns {Promise<{ok: boolean, backedUp: boolean, error: string | null, destination: object}>}
  */
-export async function storeWelcomeImage({ db, api, logger, config, destinationId, photoFileId, now = Date.now() }) {
+export async function storeWelcomeMedia({ db, api, logger, config, destinationId, media, now = Date.now() }) {
   let backupChatId = null;
   let backupMessageId = null;
   let error = null;
+  const photoFileId = media.fileId;
 
   if (config.backupChannelId) {
     try {
-      const message = await api.call('sendPhoto', {
+      const message = await api.call(media.type === 'video' ? 'sendVideo' : 'sendPhoto', {
         chat_id: config.backupChannelId,
-        photo: photoFileId,
-        caption: `Welcome image for destination #${destinationId}`,
+        [media.type === 'video' ? 'video' : 'photo']: photoFileId,
+        caption: `Welcome ${media.type} for destination #${destinationId}`,
       });
       backupChatId = String(config.backupChannelId);
       backupMessageId = message.message_id;
@@ -41,6 +55,7 @@ export async function storeWelcomeImage({ db, api, logger, config, destinationId
   }
 
   const destination = updateDestination(db, destinationId, {
+    welcome_media_type: media.type,
     welcome_image_file_id: photoFileId,
     welcome_image_backup_chat_id: backupChatId,
     welcome_image_backup_message_id: backupMessageId,
@@ -49,9 +64,15 @@ export async function storeWelcomeImage({ db, api, logger, config, destinationId
   return { ok: true, backedUp: backupMessageId !== null, error, destination };
 }
 
+/** Kept for existing callers: photo-only storage. */
+export function storeWelcomeImage(args) {
+  return storeWelcomeMedia({ ...args, media: { type: 'photo', fileId: args.photoFileId } });
+}
+
 /** Clears the image reference. The backup copy, if any, is left in place. */
 export function clearWelcomeImage({ db, destinationId, now = Date.now() }) {
   return updateDestination(db, destinationId, {
+    welcome_media_type: 'photo',
     welcome_image_file_id: null,
     welcome_image_backup_chat_id: null,
     welcome_image_backup_message_id: null,

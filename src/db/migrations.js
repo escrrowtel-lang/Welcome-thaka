@@ -126,4 +126,15 @@ export const MIGRATIONS = [
       ALTER TABLE join_requests ADD COLUMN bot_key TEXT;
     `,
   },
+  {
+    version: 3,
+    name: 'welcome_video_and_second_button',
+    // Additive only. Existing rows keep their photo and their first link button.
+    up: `
+      ALTER TABLE destinations ADD COLUMN welcome_media_type TEXT NOT NULL DEFAULT 'photo'
+        CHECK (welcome_media_type IN ('photo', 'video'));
+      ALTER TABLE destinations ADD COLUMN button2_label TEXT;
+      ALTER TABLE destinations ADD COLUMN button2_url TEXT;
+    `,
+  },
 ];

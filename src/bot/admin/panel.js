@@ -95,16 +95,20 @@ export const texts = {
   },
 
   destinationDetail: (dest, stats) => {
-    const image = dest.welcome_image_file_id
-      ? `set${dest.welcome_image_backup_message_id ? ' (backed up)' : ' (no backup)'}`
+    const media = dest.welcome_image_file_id
+      ? `${dest.welcome_media_type === 'video' ? 'video' : 'photo'}${dest.welcome_image_backup_message_id ? ' (backed up)' : ' (no backup)'}`
       : 'none';
+    const link1 = dest.extra_url ? `${dest.button_label || 'Open'} → ${dest.extra_url}` : 'none';
+    const link2 = dest.button2_url ? `${dest.button2_label || 'Open'} → ${dest.button2_url}` : 'none';
     return [
       `${dest.title}`,
       `Chat ID: ${dest.chat_id}`,
       `Username: ${dest.username ? '@' + dest.username : 'none'}`,
       `Status: ${dest.enabled ? 'enabled' : 'disabled'}`,
-      `Welcome image: ${image}`,
-      `Link: ${dest.extra_url ? `${dest.button_label || 'Open'} → ${dest.extra_url}` : 'none'}`,
+      `Welcome media: ${media}`,
+      `Button 1 (link): ${link1}`,
+      `Button 2 (link): ${link2}`,
+      'Button 3: Share (always last, when a target exists)',
       '',
       'Welcome text:',
       dest.welcome_text && dest.welcome_text.trim() ? dest.welcome_text : `(default) ${DEFAULT_WELCOME_TEXT}`,
@@ -132,12 +136,14 @@ export const texts = {
     'Do not say the request is approved here: it is pending until an administrator approves it in Telegram.',
   ].join('\n'),
 
-  promptImage: (dest) => `Send a photo to use as the welcome image for ${dest.title}. Send /cancel to stop.`,
+  promptImage: (dest) => `Send a photo or a video to use as the welcome message media for ${dest.title}. Send /cancel to stop.`,
 
   promptLink: (dest) => [
-    `Send the link and button label for ${dest.title}, separated by |`,
-    'Example: https://example.com/rules | Read the rules',
-    'Only https links are accepted. Send "-" to remove the link and button.',
+    `Send the link buttons for ${dest.title}, one per line, as Label | link.`,
+    'Line 1: https://example.com/rules | Read the rules',
+    'Line 2 (optional): https://example.com/join | Join us',
+    'Only https links are accepted. Send "-" to remove both link buttons.',
+    'A Share button is added automatically below them.',
   ].join('\n'),
 
   promptAddDestination: () => [

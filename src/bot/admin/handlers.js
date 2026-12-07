@@ -21,7 +21,7 @@ import { countRecipients } from '../../db/repositories/users.js';
 import { currentSchemaVersion } from '../../db/database.js';
 import { getStartMessage, setStartMessage, resetStartMessage, renderStartMessage, DEFAULT_START_TEXT } from '../../services/startMessage.js';
 import { buildTemplateVars, sendWelcomeDm } from '../../services/welcome.js';
-import { storeWelcomeImage, clearWelcomeImage, largestPhotoFileId } from '../../services/media.js';
+import { storeWelcomeMedia, welcomeMediaFromMessage, clearWelcomeImage, largestPhotoFileId } from '../../services/media.js';
 import {
   LIMITS,
   UserInputError,
@@ -32,6 +32,15 @@ import {
 } from '../../services/validation.js';
 import { TelegramApiError } from '../../telegram/client.js';
 import { classifyError } from '../../telegram/errors.js';
+
+/** Parses "Label | https://..." into {label, url}, or null when invalid. */
+export function parseLinkLine(line) {
+  const [rawUrl = '', ...rest] = line.split('|');
+  const url = rawUrl.trim();
+  if (!isSafeHttpsUrl(url)) return null;
+  const label = normalizeButtonLabel(rest.join('|')) ?? 'Open link';
+  return { label, url };
+}
 
 export function createAdminHandlers({ db, api, logger, config, runner, adminState, botInfo, now = Date.now }) {
   const send = (chatId, text, replyMarkup) =>
@@ -142,34 +151,49 @@ export function createAdminHandlers({ db, api, logger, config, runner, adminStat
     }
 
     if (state.kind === 'dest_image') {
-      const fileId = largestPhotoFileId(msg.photo);
-      if (!fileId) {
-        return send(chatId, 'Please send a photo (not a file). Send /cancel to stop.', keyboards.cancelInput());
+      const media = welcomeMediaFromMessage(msg);
+      if (!media) {
+        return send(chatId, 'Please send a photo or a video (not a file). Send /cancel to stop.', keyboards.cancelInput());
       }
-      const result = await storeWelcomeImage({
-        db, api, logger, config, destinationId: dest.id, photoFileId: fileId, now: now(),
+      const result = await storeWelcomeMedia({
+        db, api, logger, config, destinationId: dest.id, media, now: now(),
       });
       adminState.clear(adminId);
+      const kind = media.type === 'video' ? 'Welcome video' : 'Welcome image';
       await send(chatId, result.backedUp
-        ? 'Welcome image saved and copied to the backup channel.'
-        : result.error ?? 'Welcome image saved.');
+        ? `${kind} saved and copied to the backup channel.`
+        : result.error ?? `${kind} saved.`);
       return showDestination(chatId, dest.id);
     }
 
     if (state.kind === 'dest_link') {
+      // Line 1 sets link button 1, line 2 sets link button 2. "-" clears everything.
       if (text === '-') {
-        updateDestination(db, dest.id, { extra_url: null, button_label: null }, now());
+        updateDestination(db, dest.id, {
+          extra_url: null, button_label: null, button2_url: null, button2_label: null,
+        }, now());
       } else {
-        const [rawUrl, ...rest] = text.split('|');
-        const url = rawUrl.trim();
-        if (!isSafeHttpsUrl(url)) {
-          return send(chatId, 'The link must be a full https:// address. Try again, or send /cancel.', keyboards.cancelInput());
+        const [line1 = '', line2 = ''] = text.split('\n').map((l) => l.trim());
+        const parsed1 = parseLinkLine(line1);
+        if (!parsed1) {
+          return send(chatId, 'Line 1 must be "Label | https://..." (or "-" to clear). Try again, or send /cancel.', keyboards.cancelInput());
         }
-        const label = normalizeButtonLabel(rest.join('|')) ?? 'Open link';
-        updateDestination(db, dest.id, { extra_url: url, button_label: label }, now());
+        const fields = { extra_url: parsed1.url, button_label: parsed1.label };
+        if (line2 === '-' || line2 === '') {
+          fields.button2_url = null;
+          fields.button2_label = null;
+        } else {
+          const parsed2 = parseLinkLine(line2);
+          if (!parsed2) {
+            return send(chatId, 'Line 2 must be "Label | https://..." or "-" to clear. Try again, or send /cancel.', keyboards.cancelInput());
+          }
+          fields.button2_url = parsed2.url;
+          fields.button2_label = parsed2.label;
+        }
+        updateDestination(db, dest.id, fields, now());
       }
       adminState.clear(adminId);
-      await send(chatId, 'Link and button saved.');
+      await send(chatId, 'Link buttons saved.');
       return showDestination(chatId, dest.id);
     }
 
@@ -266,7 +290,9 @@ export function createAdminHandlers({ db, api, logger, config, runner, adminStat
           chat: { title: dest.title, username: dest.username },
         });
         // Sends the preview to the admin's own private chat.
-        const result = await sendWelcomeDm({ api, logger, dest, vars, userChatId: chatId });
+        const result = await sendWelcomeDm({
+          api, logger, dest, vars, userChatId: chatId, chatUsername: dest.username ?? null,
+        });
         return send(chatId,
           result.status === 'sent' ? 'Preview sent above.' : `Preview could not be sent (${result.reason}).`,
           keyboards.destinationDetail(dest));

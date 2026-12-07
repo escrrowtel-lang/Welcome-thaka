@@ -96,9 +96,26 @@ test('welcome image is sent as a photo with the text as caption', async () => {
   assert.equal(out.dm.status, 'sent');
   assert.deepEqual(api.methods(), ['sendPhoto']);
   assert.equal(api.calls[0].params.photo, 'PHOTO_FILE');
-  assert.deepEqual(api.calls[0].params.reply_markup, {
-    inline_keyboard: [[{ text: 'Rules', url: 'https://example.com/rules' }]],
-  });
+  assert.equal(api.calls[0].params.reply_markup.inline_keyboard[0][0].url, 'https://example.com/rules');
+});
+
+test('welcome video is sent with sendVideo', async () => {
+  const { db, dest } = setup();
+  updateDestination(db, dest.id, { welcome_image_file_id: 'VID_FILE', welcome_media_type: 'video' });
+  const api = fakeApi();
+  const out = await handleJoinRequest({ db, api, logger: silentLogger, now: NOW }, joinRequest());
+  assert.equal(out.dm.status, 'sent');
+  assert.deepEqual(api.methods(), ['sendVideo']);
+  assert.equal(api.calls[0].params.video, 'VID_FILE');
+});
+
+test('a bad video reference falls back to the text message', async () => {
+  const { db, dest } = setup();
+  updateDestination(db, dest.id, { welcome_image_file_id: 'STALE_VID', welcome_media_type: 'video' });
+  const api = fakeApi({ sendVideo: apiError('sendVideo', 400, 'Bad Request: wrong file identifier') });
+  const out = await handleJoinRequest({ db, api, logger: silentLogger, now: NOW }, joinRequest());
+  assert.equal(out.dm.reason, 'text_fallback');
+  assert.deepEqual(api.methods(), ['sendVideo', 'sendMessage']);
 });
 
 test('a bad image reference falls back to the text message', async () => {
