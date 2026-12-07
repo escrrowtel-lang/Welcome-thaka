@@ -6,6 +6,8 @@ import { TelegramApiError } from '../telegram/client.js';
 import { classifyError } from '../telegram/errors.js';
 
 export const ALLOWED_UPDATES = ['message', 'callback_query', 'chat_join_request', 'my_chat_member'];
+// Helper bots only need join requests (and membership changes for logging).
+export const HELPER_ALLOWED_UPDATES = ['chat_join_request', 'my_chat_member'];
 
 const sleepMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -20,14 +22,14 @@ const sleepMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  * @param {(state: {ok: boolean, reason?: string}) => void} [deps.onPoll]
  * @param {(ms: number) => Promise<void>} [deps.sleep]
  */
-export async function runPolling({ api, handle, getOffset, setOffset, logger, signal, onPoll = () => {}, sleep = sleepMs }) {
+export async function runPolling({ api, handle, getOffset, setOffset, logger, signal, onPoll = () => {}, onFatal = () => {}, allowedUpdates = ALLOWED_UPDATES, sleep = sleepMs }) {
   let backoff = 1000;
   while (!signal.aborted) {
     let updates;
     try {
       updates = await api.call(
         'getUpdates',
-        { offset: getOffset(), timeout: 50, allowed_updates: ALLOWED_UPDATES },
+        { offset: getOffset(), timeout: 50, allowed_updates: allowedUpdates },
         { timeoutMs: 75000, signal },
       );
       backoff = 1000;
@@ -35,6 +37,12 @@ export async function runPolling({ api, handle, getOffset, setOffset, logger, si
     } catch (err) {
       if (signal.aborted) break;
       const c = classifyError(err);
+      // 401/404 from getUpdates means the token was revoked or regenerated. Retrying cannot help.
+      if (err instanceof TelegramApiError && (err.code === 401 || err.code === 404)) {
+        onFatal({ reason: 'token_rejected' });
+        logger.error('token rejected by Telegram; polling stopped for this bot');
+        break;
+      }
       onPoll({ ok: false, reason: c.reason });
       const hint = err instanceof TelegramApiError && err.code === 409
         ? ' Another process may be polling this bot token. Stop the other instance.'

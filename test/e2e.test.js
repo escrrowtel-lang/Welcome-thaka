@@ -113,7 +113,7 @@ test('end to end: join request is recorded, DM sent, nothing approved, clean shu
   const row = check.prepare('SELECT dm_status, dm_reason FROM join_requests').get();
   assert.equal(row.dm_status, 'sent');
   assert.equal(row.dm_reason, 'delivered');
-  const processed = check.prepare('SELECT COUNT(*) AS n FROM processed_updates').get().n;
+  const processed = check.prepare('SELECT COUNT(*) AS n FROM processed_updates_by_bot').get().n;
   assert.equal(processed, 1);
   check.close();
   assert.ok(existsSync(dbFile));

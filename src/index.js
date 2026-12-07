@@ -62,7 +62,11 @@ async function main() {
     broadcastRunning: () => app.runner.isRunning(),
   };
 
-  const app = createApp({ config, db, api, logger, botInfo });
+  const app = createApp({
+    config, db, api, logger, botInfo,
+    onBotStatus: (s) => logger.warn('helper bot needs a new token', { bot: s.label, status: s.status }),
+  });
+  app.botManager.startAll();
 
   const health = config.healthPort > 0
     ? createHealthServer({ host: config.healthHost, port: config.healthPort, state, db })
@@ -83,6 +87,7 @@ async function main() {
   const polling = runPolling({
     api,
     handle: app.handleUpdate,
+    onFatal: () => logger.error('primary bot token was rejected by Telegram; check BOT_TOKEN'),
     getOffset: () => Number(getSetting(db, OFFSET_KEY) ?? 0),
     setOffset: (offset) => setSetting(db, OFFSET_KEY, offset),
     logger,
@@ -102,6 +107,7 @@ async function main() {
   logger.info('polling started', { bot: botInfo.username });
   await polling;
 
+  await app.botManager.stopAll();
   logger.info('waiting for an in-flight broadcast to finish before exit');
   if (app.runner.active) await app.runner.active;
   if (health) await new Promise((resolve) => health.close(resolve));

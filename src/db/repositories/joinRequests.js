@@ -4,12 +4,12 @@
  * Inserts a request if it is new. Returns true when a row was inserted, false
  * when the same (destination, user, request time) was already recorded.
  */
-export function insertJoinRequestIfNew(db, { destinationId, userId, username = null, requestedAt, now = Date.now() }) {
+export function insertJoinRequestIfNew(db, { destinationId, userId, username = null, requestedAt, botKey = null, now = Date.now() }) {
   const result = db.prepare(`
-    INSERT INTO join_requests (destination_id, user_id, username, requested_at, dm_status, created_at)
-    VALUES (?, ?, ?, ?, 'pending', ?)
+    INSERT INTO join_requests (destination_id, user_id, username, requested_at, dm_status, created_at, bot_key)
+    VALUES (?, ?, ?, ?, 'pending', ?, ?)
     ON CONFLICT (destination_id, user_id, requested_at) DO NOTHING`)
-    .run(destinationId, String(userId), username, requestedAt, now);
+    .run(destinationId, String(userId), username, requestedAt, now, botKey);
   return Number(result.changes) === 1;
 }
 

@@ -68,6 +68,7 @@ Copy `.env.example` to `.env` for local use (never commit it). On a server, use 
 | `HEALTH_PORT` | no | Local health endpoint port. Default `8787`. `0` disables it. |
 | `BROADCAST_PER_SECOND` | no | Broadcast pacing, 1–30. Default `20`. |
 | `LOG_LEVEL` | no | `debug`, `info`, `warn`, or `error`. Default `info`. |
+| `BOT_SECRET_KEY` | for helper bots | At least 32 characters. Encrypts helper-bot tokens. Generate with `openssl rand -hex 32`. |
 
 Startup fails with a clear list of problems if a required value is missing or malformed.
 
@@ -83,6 +84,40 @@ For **each** group or channel (up to five):
 Optional backup channel: create a private channel, add the bot as an administrator with permission to post, then set `BACKUP_CHANNEL_ID`.
 
 The bot never needs to approve or decline anything, so it does not need approval-related rights beyond the one above.
+
+## Helper bots (up to five)
+
+Your groups can have their own helper bots. Each helper bot receives the join requests for the groups where it is an administrator, and sends the welcome DM from its own account.
+
+**Setup**
+
+1. Create each helper bot with @BotFather and copy its token.
+2. In each group, make that helper bot an administrator with **Invite Users via Link**.
+3. On the server, set `BOT_SECRET_KEY` (at least 32 characters, see `.env.example`) and restart the bot.
+4. In `/admin`, open **🤖 Helper bots** → **➕ Add helper bot**, then send the token.
+
+**Security**
+
+- Tokens are encrypted in the database with `BOT_SECRET_KEY`. The panel shows only the last four characters.
+- Do not reuse `BOT_SECRET_KEY` across projects. If you change it, stored helper tokens can no longer be decrypted and must be added again.
+- Telegram keeps the messages you send to the bot. After adding a token or setting the password, delete those messages in the chat yourself. A bot cannot delete a private message you sent.
+- If a helper bot token is leaked, revoke it in @BotFather (`/revoke`), then remove the bot in the panel and add the new token.
+
+**Removing or replacing a bot.** Remove it in the panel. Its token is erased and polling stops. Add the bot again with a new token whenever you need.
+
+**Duplicate groups.** If two helper bots are administrators of the same group, Telegram sends the join request to both. The bot records it once and sends one DM only.
+
+## Admin password
+
+The admin panel is locked behind a password in addition to `ADMIN_ID`.
+
+- The first time you open `/admin`, you set the password (at least 8 characters). It is stored as a salted scrypt hash.
+- After 30 minutes without activity the panel locks again. Send `/admin` and enter the password.
+- Five wrong passwords lock the prompt for 15 minutes.
+- To change the password, open the panel and use **🔐 Change password**.
+- To lock immediately, use **🔒 Lock panel**.
+
+If you forget the password, there is no reset from the bot. Stop the service and clear the stored hash with the sqlite3 command on the database file: `DELETE FROM settings WHERE key = 'admin_password_hash';`. The next `/admin` will ask you to set a new password. Back up the database first.
 
 ## Using the admin panel
 

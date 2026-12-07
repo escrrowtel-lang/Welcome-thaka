@@ -89,4 +89,41 @@ export const MIGRATIONS = [
       );
     `,
   },
+  {
+    version: 2,
+    name: 'helper_bots',
+    // Additive only: nothing is dropped. The old processed_updates table is kept
+    // as-is; its rows are copied under bot_key 'primary'.
+    up: `
+      -- Helper bots. The token is stored encrypted (see src/security/secrets.js).
+      -- A removed bot keeps its row (status 'removed', token blanked) so history stays linked.
+      CREATE TABLE bots (
+        id            INTEGER PRIMARY KEY,
+        label         TEXT NOT NULL,
+        token_enc     TEXT,
+        token_hint    TEXT,
+        telegram_id   TEXT,
+        username      TEXT,
+        status        TEXT NOT NULL DEFAULT 'active'
+                      CHECK (status IN ('active', 'invalid', 'removed')),
+        created_at    INTEGER NOT NULL,
+        updated_at    INTEGER NOT NULL
+      );
+      CREATE UNIQUE INDEX bots_telegram_active
+        ON bots (telegram_id) WHERE status <> 'removed';
+
+      -- Update de-duplication per bot. Update IDs from different bots overlap.
+      CREATE TABLE processed_updates_by_bot (
+        bot_key      TEXT NOT NULL,
+        update_id    INTEGER NOT NULL,
+        processed_at INTEGER NOT NULL,
+        PRIMARY KEY (bot_key, update_id)
+      );
+      INSERT INTO processed_updates_by_bot (bot_key, update_id, processed_at)
+        SELECT 'primary', update_id, processed_at FROM processed_updates;
+
+      -- Which bot received each join request (for history). NULL = rows from before v2.
+      ALTER TABLE join_requests ADD COLUMN bot_key TEXT;
+    `,
+  },
 ];

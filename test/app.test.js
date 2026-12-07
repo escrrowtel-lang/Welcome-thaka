@@ -52,6 +52,7 @@ function build(handlers = {}) {
   const app = createApp({
     config: testConfig(), db, api, logger: silentLogger, botInfo, now: () => NOW, sleep: async () => {},
   });
+  app.auth.unlock(ADMIN_ID); // these tests cover panel features, not the password gate
   return { db, api, app };
 }
 

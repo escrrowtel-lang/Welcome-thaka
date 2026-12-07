@@ -122,7 +122,7 @@ export async function sendWelcomeDm({ api, logger, dest, vars, userChatId }) {
  * Handles one Telegram chat_join_request update.
  * Returns an outcome object for logging and tests.
  */
-export async function handleJoinRequest({ db, api, logger, now = Date.now() }, joinRequest) {
+export async function handleJoinRequest({ db, api, logger, botKey = null, now = Date.now() }, joinRequest) {
   const chatId = String(joinRequest.chat?.id ?? '');
   const dest = findActiveByChatId(db, chatId);
   if (!dest) return { outcome: 'ignored', reason: 'unknown_chat' };
@@ -142,6 +142,7 @@ export async function handleJoinRequest({ db, api, logger, now = Date.now() }, j
     userId,
     username: joinRequest.from?.username ?? null,
     requestedAt,
+    botKey,
     now,
   });
   if (!inserted) {

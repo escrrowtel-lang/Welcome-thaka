@@ -357,6 +357,7 @@ export function createAdminHandlers({ db, api, logger, config, runner, adminStat
   }
 
   return {
+    showMenu,
     isAdmin: (userId) => isAdminId(config.adminId, userId),
 
     /** Private message from a user who has passed the ADMIN_ID check. */

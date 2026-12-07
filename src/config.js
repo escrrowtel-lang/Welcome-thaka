@@ -64,6 +64,14 @@ export function loadConfig(env = process.env) {
     problems.push('TELEGRAM_API_BASE must be an http(s) URL');
   }
 
+  // Needed only to store helper-bot tokens from the admin panel. Must be long and random.
+  const secretRaw = (env.BOT_SECRET_KEY ?? '').trim();
+  let secretKey = null;
+  if (secretRaw !== '') {
+    if (secretRaw.length < 32) problems.push('BOT_SECRET_KEY must be at least 32 characters');
+    else secretKey = secretRaw;
+  }
+
   const logLevel = (env.LOG_LEVEL ?? 'info').trim().toLowerCase();
   if (!['debug', 'info', 'warn', 'error'].includes(logLevel)) {
     problems.push('LOG_LEVEL must be one of: debug, info, warn, error');
@@ -73,6 +81,7 @@ export function loadConfig(env = process.env) {
 
   return Object.freeze({
     botToken,
+    secretKey,
     telegramApiBase: telegramApiBase.replace(/\/+$/, ''),
     adminId,
     backupChannelId,

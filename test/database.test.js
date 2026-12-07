@@ -50,3 +50,32 @@ test('foreign keys are enforced', () => {
   assert.throws(() => db.prepare(`INSERT INTO join_requests
     (destination_id, user_id, requested_at, dm_status, created_at) VALUES (999, '1', 1, 'pending', 1)`).run());
 });
+
+test('a v1 database upgrades to v2 keeping old processed updates and join requests', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'wt-v1-'));
+  const file = path.join(dir, 'old.sqlite');
+  const db = openDatabase(file);
+  // Build exactly the v1 schema, then add data the way the v1 app did.
+  const v1 = MIGRATIONS.filter((m) => m.version === 1);
+  db.exec('CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL)');
+  db.exec('BEGIN'); db.exec(v1[0].up);
+  db.prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (1, ?, 1)').run(v1[0].name);
+  db.exec('COMMIT');
+  db.prepare('INSERT INTO processed_updates (update_id, processed_at) VALUES (77, 1)').run();
+  const d = createDestination(db, { chatId: '-100900', title: 'Legacy', maxDestinations: 5 });
+  db.prepare(`INSERT INTO join_requests (destination_id, user_id, requested_at, dm_status, created_at)
+              VALUES (?, '42', 1000, 'sent', 1)`).run(d.id);
+
+  const result = migrate(db, { databasePath: file, now: 5 });
+  assert.deepEqual(result.applied, [2]);
+  assert.ok(result.backupPath && existsSync(result.backupPath), 'backup written before upgrade');
+
+  const processed = db.prepare("SELECT bot_key, update_id FROM processed_updates_by_bot").all();
+  assert.deepEqual(processed.map((r) => [r.bot_key, r.update_id]), [['primary', 77]]);
+  const jr = db.prepare('SELECT user_id, dm_status, bot_key FROM join_requests').get();
+  assert.equal(jr.user_id, '42');
+  assert.equal(jr.dm_status, 'sent');
+  assert.equal(jr.bot_key, null, 'old rows have no bot recorded');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM processed_updates').get().n, 1, 'old table kept, not dropped');
+  db.close();
+});
