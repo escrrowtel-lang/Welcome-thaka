@@ -1,9 +1,9 @@
 // Owner control panel, served by the control bot (BOT_TOKEN). It is overview and
 // control only: it shows the five boards, sets or clears each board's bot token, and
 // holds the global backup channel. Board data (destinations, start message,
-// broadcasts, users, helper bots) is managed from each board's own bot.
+// broadcasts, users) is managed from each board's own bot.
 
-import { listBoards, countHelperBots } from '../../db/repositories/bots.js';
+import { listBoards } from '../../db/repositories/bots.js';
 import { getSetting } from '../../db/repositories/settings.js';
 import { countActive } from '../../db/repositories/destinations.js';
 import { countRecipients } from '../../db/repositories/users.js';
@@ -83,7 +83,7 @@ export function createControlHandlers({ db, api, logger, config, botManager, adm
       'Owner control panel',
       '',
       'Yahan se aap paanch boards ke bot tokens set kar sakte hain, aur sabhi boards ke admins aur password manage kar sakte hain.',
-      'Har board ka data (destinations, start message, broadcasts, helper bots) us board ke apne bot se manage hota hai.',
+      'Har board ka data (destinations, start message, broadcasts) us board ke apne bot se manage hota hai.',
     ];
     return send(chatId, lines.join('\n'), kb.menu());
   }
@@ -109,7 +109,6 @@ export function createControlHandlers({ db, api, logger, config, botManager, adm
     const row = await getRow(board);
     const hasToken = row.status === 'active' && Boolean(row.token_hint);
     const dests = await countActive(db, board);
-    const helpers = await countHelperBots(db, board);
     const users = await countRecipients(db, board);
     const total = (await countRequests(db, board, LIFETIME)).requests;
     const lines = [
@@ -118,7 +117,6 @@ export function createControlHandlers({ db, api, logger, config, botManager, adm
       `Bot: ${hasToken ? `${boardTitle(row)} (token ${row.token_hint})` : 'token not set'}`,
       `Status: ${hasToken ? (botManager.isBoardRunning(board) ? 'running' : 'token saved, not running (check BOT_SECRET_KEY and the logs)') : 'not set'}`,
       `Destinations: ${dests} of ${config.maxDestinations}`,
-      `Helper bots: ${helpers} of 5`,
       `Reachable users: ${users}`,
       `Join requests (lifetime): ${total}`,
       '',
@@ -226,7 +224,7 @@ export function createControlHandlers({ db, api, logger, config, botManager, adm
             'Owner control panel · help',
             '',
             'Har board ka alag bot hota hai. Us bot ko group mein admin banaiye, "Invite Users via Link" permission ke saath.',
-            'Board ke bot par /admin bhejkar us board ka panel khulta hai: destinations, start message, broadcast, stats, helper bots.',
+            'Board ke bot par /admin bhejkar us board ka panel khulta hai: destinations, start message, broadcast, stats.',
             'Admins aur password sabhi boards par lagu hote hain.',
             `Server time (Asia/Kolkata): ${formatKolkata(now())}`,
           ].join('\n'), kb.back());

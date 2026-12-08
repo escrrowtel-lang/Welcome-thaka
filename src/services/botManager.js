@@ -1,45 +1,28 @@
-// Runs one long-polling loop per running bot:
-//   - the control bot (BOT_TOKEN) is polled by the entry point, not here;
-//   - one primary bot per board (boards 1-5), with the board panel, user messages
-//     and join requests for that board;
-//   - helper bots (up to five per board), which only handle join requests for their board.
-//
-// A helper bot records the join request and sends the welcome DM itself, so the DM
-// comes from the bot the requester interacted with. Nothing here approves or declines.
+// Runs one long-polling loop per board bot (boards 1-5). The control bot (BOT_TOKEN)
+// is polled by the entry point, not here. A board bot handles its board's panel,
+// user messages and join requests. Nothing here approves or declines join requests.
 
 import { TelegramClient, TelegramApiError } from '../telegram/client.js';
 import { classifyError } from '../telegram/errors.js';
-import { runPolling, HELPER_ALLOWED_UPDATES } from '../bot/poller.js';
+import { runPolling } from '../bot/poller.js';
 import { processOnce } from '../bot/dedupe.js';
 import { decryptSecret, encryptSecret, tokenHint, deriveKey } from '../security/secrets.js';
-import { handleJoinRequest } from './welcome.js';
 import {
   boardKey,
-  helperKey,
-  insertBot,
-  listRunnableBots,
   listRunnableBoards,
-  setBotStatus,
   setBoardStatus,
   setBoardToken as saveBoardToken,
   clearBoardToken as wipeBoardToken,
-  removeBot,
-  countHelperBots,
   findTelegramOwner,
-  getBotById,
 } from '../db/repositories/bots.js';
 import { getSetting, setSetting } from '../db/repositories/settings.js';
 
-export const MAX_HELPER_BOTS = 5; // per board
 export const BOARD_COUNT = 5;
 export const BOARD_ALLOWED_UPDATES = ['message', 'callback_query', 'chat_join_request', 'my_chat_member'];
 const offsetKey = (key) => `offset:${key}`;
 
-export class BotLimitError extends Error {
-  constructor() { super(`Is board mein sirf ${MAX_HELPER_BOTS} helper bots allowed hain.`); this.name = 'BotLimitError'; }
-}
 export class DuplicateBotError extends Error {
-  constructor(message = 'Ye bot pehle se kisi board ya helper ke roop mein add hai, ya ye control bot hai.') {
+  constructor(message = 'Ye bot pehle se kisi board ke roop mein add hai, ya ye control bot hai.') {
     super(message);
     this.name = 'DuplicateBotError';
   }
@@ -100,28 +83,12 @@ export function createBotManager({
     }, `board ${board}`);
   }
 
-  function startHelper(bot, token) {
-    const key = helperKey(bot.id);
-    const api = clientFor(token);
-    const handle = (update) => processOnce(db, key, update, async (u) => {
-      if (u.chat_join_request) {
-        return handleJoinRequest({ db, api, logger, board: bot.board, botKey: key, now: now() }, u.chat_join_request);
-      }
-      return { outcome: 'ignored', reason: 'helper_handles_join_requests_only' };
-    }, now);
-    startLoop(key, api, HELPER_ALLOWED_UPDATES, handle, async () => {
-      await setBotStatus(db, bot.id, 'invalid', now());
-      running.delete(key);
-      onStatusChange({ kind: 'helper', id: bot.id, label: bot.label, status: 'invalid' });
-    }, `helper ${bot.label}`);
-  }
-
   /** Validates a token with Telegram, makes sure it is not used elsewhere, and returns its identity. */
-  async function probeToken(token, { exceptBoard = null, exceptHelperId = null } = {}) {
+  async function probeToken(token, { exceptBoard = null } = {}) {
     const me = await clientFor(token).call('getMe'); // throws TelegramApiError for a bad token
     const telegramId = String(me.id);
     const owner = await findTelegramOwner(db, telegramId, { exceptBoard, controlId: controlTelegramId });
-    if (owner && !(owner.kind === 'helper' && owner.id === exceptHelperId)) throw new DuplicateBotError();
+    if (owner) throw new DuplicateBotError();
     return { telegramId, username: me.username ?? null };
   }
 
@@ -130,7 +97,7 @@ export function createBotManager({
   }
 
   return {
-    /** Starts polling for every stored, active board bot and helper bot. */
+    /** Starts polling for every stored, active board bot. */
     async startAll() {
       for (const row of await listRunnableBoards(db)) {
         if (!config.secretKey) break;
@@ -140,19 +107,6 @@ export function createBotManager({
         } catch {
           await setBoardStatus(db, row.board_no, 'invalid', now());
           logger.error('could not decrypt a board token; check BOT_SECRET_KEY', { board: row.board_no });
-        }
-      }
-      const helpers = await listRunnableBots(db);
-      if (!config.secretKey) {
-        if (helpers.length > 0) logger.error('helper bots exist but BOT_SECRET_KEY is missing; they will not run', { count: helpers.length });
-        return;
-      }
-      for (const bot of helpers) {
-        try {
-          startHelper({ id: bot.id, board: Number(bot.board_no), label: bot.label }, decryptSecret(tokenKey, bot.token_enc));
-        } catch {
-          await setBotStatus(db, bot.id, 'invalid', now());
-          logger.error('could not decrypt a helper bot token; check BOT_SECRET_KEY', { bot: bot.label });
         }
       }
     },
@@ -181,35 +135,7 @@ export function createBotManager({
       logger.info('board token cleared', { board });
     },
 
-    /** Adds a helper bot to one board. */
-    async addBot(board, { token, label }) {
-      requireSecretKey();
-      if ((await countHelperBots(db, board)) >= MAX_HELPER_BOTS) throw new BotLimitError();
-      const { telegramId, username } = await probeToken(token);
-      const cleanLabel = String(label || 'helper').slice(0, 40);
-      const id = await insertBot(db, board, {
-        label: cleanLabel,
-        tokenEnc: encryptSecret(tokenKey, token),
-        tokenHint: tokenHint(token),
-        telegramId,
-        username,
-        now: now(),
-      });
-      startHelper({ id, board, label: cleanLabel }, token);
-      return { id, username, label: cleanLabel };
-    },
-
-    async removeHelperBot(id) {
-      const row = await getBotById(db, id);
-      if (!row || row.status === 'removed') return false;
-      await stopLoop(helperKey(id));
-      await removeBot(db, id, now());
-      logger.info('helper bot removed', { bot_id: id, board: row.board_no });
-      return true;
-    },
-
     isBoardRunning: (board) => running.has(boardKey(board)),
-    isHelperRunning: (id) => running.has(helperKey(id)),
     runningCount: () => running.size,
 
     async stopAll() {

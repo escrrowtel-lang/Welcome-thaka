@@ -1,10 +1,9 @@
-// Board primary bots (one token per board, boards 1-5) and helper bots (up to five
-// per board). Tokens are only read here, encrypted; the rest of the app sees hints and identity only.
+// Board bots (one token per board, boards 1-5). Tokens are only read here, encrypted;
+// the rest of the app sees hints and identity only. The bots table is kept for history only.
 
 // Polling and dedupe keys. The control bot (BOT_TOKEN) is 'control'.
 export const CONTROL_KEY = 'control';
 export const boardKey = (board) => `board:${board}`;
-export const helperKey = (id) => `bot:${id}`;
 
 // ---- Board primary bots -------------------------------------------------
 
@@ -37,31 +36,11 @@ export async function listRunnableBoards(db) {
                  WHERE status = 'active' AND token_enc IS NOT NULL ORDER BY board_no`);
 }
 
-// ---- Helper bots --------------------------------------------------------
-
-export async function listHelperBots(db, board) {
-  return db.all(`SELECT id, label, token_hint, telegram_id, username, status, created_at
-                 FROM bots WHERE board_no = ? AND status <> 'removed' ORDER BY id`, [board]);
-}
-
-export async function countHelperBots(db, board) {
-  const row = await db.get(`SELECT COUNT(*) AS n FROM bots WHERE board_no = ? AND status <> 'removed'`, [board]);
-  return Number(row.n);
-}
-
-export async function getBotById(db, id) {
-  return db.get('SELECT * FROM bots WHERE id = ?', [id]);
-}
-
-/** Helper bots whose tokens should be polling right now (all boards). */
-export async function listRunnableBots(db) {
-  return db.all(`SELECT id, board_no, label, token_enc FROM bots WHERE status = 'active' AND token_enc IS NOT NULL ORDER BY id`);
-}
 
 /**
  * A Telegram bot identity can belong to one place only. Returns what already uses
  * this bot ID, ignoring `exceptBoard` (so a board can re-set its own token).
- * @returns {Promise<null | {kind: 'control'} | {kind: 'board', board: number} | {kind: 'helper', id: number}>}
+ * @returns {Promise<null | {kind: 'control'} | {kind: 'board', board: number}>}
  */
 export async function findTelegramOwner(db, telegramId, { exceptBoard = null, controlId = null } = {}) {
   const id = String(telegramId);
@@ -71,24 +50,6 @@ export async function findTelegramOwner(db, telegramId, { exceptBoard = null, co
     : await db.get(`SELECT board_no FROM boards WHERE telegram_id = ? AND status = 'active' AND board_no <> ?`,
       [id, exceptBoard]);
   if (board) return { kind: 'board', board: Number(board.board_no) };
-  const helper = await db.get(`SELECT id FROM bots WHERE telegram_id = ? AND status <> 'removed'`, [id]);
-  if (helper) return { kind: 'helper', id: Number(helper.id) };
   return null;
 }
 
-export async function insertBot(db, board, { label, tokenEnc, tokenHint, telegramId, username, now = Date.now() }) {
-  const row = await db.get(`INSERT INTO bots (board_no, label, token_enc, token_hint, telegram_id, username, status, created_at, updated_at)
-                            VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?) RETURNING id`,
-  [board, label, tokenEnc, tokenHint, String(telegramId), username ?? null, now, now]);
-  return Number(row.id);
-}
-
-export async function setBotStatus(db, id, status, now = Date.now()) {
-  await db.run('UPDATE bots SET status = ?, updated_at = ? WHERE id = ?', [status, now, id]);
-}
-
-/** Removes a helper bot: token blanked, row kept for history. */
-export async function removeBot(db, id, now = Date.now()) {
-  await db.run(`UPDATE bots SET status = 'removed', token_enc = NULL, token_hint = NULL, updated_at = ? WHERE id = ?`,
-    [now, id]);
-}

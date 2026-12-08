@@ -71,18 +71,7 @@ test('five wrong passwords lock the prompt for 15 minutes', async () => {
   assert.match(lastText(api), /Too many wrong attempts/, 'correct password also refused during lockout');
 });
 
-test('helper bots screen lists bots after unlock and refuses token entry without BOT_SECRET_KEY', async () => {
-  const { api, app } = await build();
-  await app.handleBoardUpdate(1, adminMsg('/admin'));
-  await app.handleBoardUpdate(1, adminMsg('a-strong-passphrase'));
-  await app.handleBoardUpdate(1, adminBtn('bots'));
-  assert.match(lastText(api), /helper bots \(0 of 5\)/);
-  assert.match(lastText(api), /BOT_SECRET_KEY set nahin hai/);
-  await app.handleBoardUpdate(1, adminBtn('bot:add'));
-  assert.match(lastText(api), /BOT_SECRET_KEY set nahin hai/, 'add refused without a secret key');
-});
-
-test('a non-admin cannot reach the password prompt or helper bots screen', async () => {
+test('a non-admin cannot reach the password prompt or the admin screens', async () => {
   const { api, app } = await build();
   await app.handleBoardUpdate(1, {
     update_id: ++updateId,
