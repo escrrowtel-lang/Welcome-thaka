@@ -144,9 +144,9 @@ export async function sendWelcomeDm({ api, logger, dest, vars, userChatId, chatU
  * Handles one Telegram chat_join_request update.
  * Returns an outcome object for logging and tests.
  */
-export async function handleJoinRequest({ db, api, logger, botKey = null, now = Date.now() }, joinRequest) {
+export async function handleJoinRequest({ db, api, logger, board, botKey = null, now = Date.now() }, joinRequest) {
   const chatId = String(joinRequest.chat?.id ?? '');
-  const dest = await findActiveByChatId(db, chatId);
+  const dest = await findActiveByChatId(db, board, chatId);
   if (!dest) return { outcome: 'ignored', reason: 'unknown_chat' };
   if (!dest.enabled) return { outcome: 'ignored', reason: 'destination_disabled' };
 
@@ -159,7 +159,7 @@ export async function handleJoinRequest({ db, api, logger, botKey = null, now = 
   const userId = joinRequest.from?.id;
   if (userId == null) return { outcome: 'ignored', reason: 'no_user' };
 
-  const inserted = await insertJoinRequestIfNew(db, {
+  const inserted = await insertJoinRequestIfNew(db, board, {
     destinationId: dest.id,
     userId,
     username: joinRequest.from?.username ?? null,
@@ -191,6 +191,7 @@ export async function handleJoinRequest({ db, api, logger, botKey = null, now = 
   });
 
   logger.info('join request recorded', {
+    board,
     destination_id: dest.id,
     chat_id: chatId,
     user_id: String(userId),

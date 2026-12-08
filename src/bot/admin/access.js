@@ -1,19 +1,20 @@
-// Admin gate: the admin password, and the helper-bot screens. Wraps the admin
-// panel handlers. Every message and button from a non-unlocked admin is handled
-// here; nothing else in the panel runs until the password is entered.
+// Admin gate, shared by the control bot and every board bot. It owns the password
+// (one password for all bots), the admin list (global), and, on board bots only,
+// the helper-bot screens. Everything else is delegated to the context's panel.
+//
+// context.board is null on the control bot, or 1-5 on a board bot.
 
 import { getSetting, setSetting } from '../../db/repositories/settings.js';
 import { hashPassword, verifyPassword } from '../../security/secrets.js';
 import { listHelperBots } from '../../db/repositories/bots.js';
 import { MAX_HELPER_BOTS, BotLimitError, DuplicateBotError } from '../../services/botManager.js';
 import { TelegramApiError } from '../../telegram/client.js';
-import { classifyError } from '../../telegram/errors.js';
-import { keyboards } from './panel.js';
 import { listExtraAdmins, addExtraAdmin, removeExtraAdmin, AdminError } from '../../services/admins.js';
 
 const PWD_KEY = 'admin_password_hash';
 const MIN_PASSWORD = 8;
 const MAX_PASSWORD = 128;
+const GATE_STATES = ['login', 'set_password', 'change_password', 'admin_add', 'bot_token'];
 
 const kb = {
   back: () => ({ inline_keyboard: [[{ text: '⬅️ Main menu', callback_data: 'menu' }]] }),
@@ -41,11 +42,12 @@ const kb = {
   }),
 };
 
-export function createAdminGate({ db, api, logger, config, auth, adminState, botManager, primaryUsername, inner, now = Date.now }) {
+export function createAdminGate({ db, api, logger, config, auth, adminState, botManager = null, inner, board = null, now = Date.now }) {
   const send = (chatId, text, replyMarkup) =>
     api.call('sendMessage', { chat_id: chatId, text, ...(replyMarkup ? { reply_markup: replyMarkup } : {}) });
 
   const hasPassword = async () => Boolean(await getSetting(db, PWD_KEY));
+  const isBoard = board !== null;
 
   function lockMessage(adminId) {
     const left = auth.lockedFor(adminId);
@@ -71,17 +73,18 @@ export function createAdminGate({ db, api, logger, config, auth, adminState, bot
   }
 
   async function showBots(chatId) {
-    const bots = await listHelperBots(db);
+    if (!isBoard) return inner.showMenu(chatId);
+    const bots = await listHelperBots(db, board);
     const lines = [
-      `Helper bots (${bots.length} of ${MAX_HELPER_BOTS})`,
+      `Board ${board} · helper bots (${bots.length} of ${MAX_HELPER_BOTS})`,
       '',
-      'Har helper bot apne group ke join requests sunta hai aur usi bot se welcome DM bhejta hai.',
+      'Har helper bot is board ke groups ke join requests sunta hai aur usi bot se welcome DM bhejta hai.',
       'Token database mein encrypted rehta hai, aur panel mein sirf last 4 characters dikhte hain.',
     ];
     if (!config.secretKey) lines.push('', 'Warning: BOT_SECRET_KEY set nahin hai. Naye token add nahin ho sakte.');
-    if (bots.length === 0) lines.push('', 'Abhi koi helper bot nahin hai.');
+    if (bots.length === 0) lines.push('', 'Is board mein abhi koi helper bot nahin hai.');
     for (const b of bots) {
-      const running = botManager.isRunning(b.id) ? 'running' : 'stopped';
+      const running = botManager.isHelperRunning(b.id) ? 'running' : 'stopped';
       lines.push(`• ${b.username ? '@' + b.username : b.label} (${b.token_hint ?? '—'}) · ${b.status} · ${running}`);
     }
     return send(chatId, lines.join('\n'), kb.bots(bots));
@@ -90,13 +93,13 @@ export function createAdminGate({ db, api, logger, config, auth, adminState, bot
   async function showAdmins(chatId) {
     const ids = await listExtraAdmins(db);
     const lines = [
-      'Admins',
+      'Admins (sab boards par lagu)',
       '',
       `Owner (ADMIN_ID): ${config.adminId}`,
       ids.length ? 'Extra admins:' : 'Abhi koi extra admin nahin hai.',
       ...ids.map((id) => `• ${id}`),
       '',
-      'Extra admin ko poora panel access milta hai, aur wo bhi naye admin add ya remove kar sakta hai. Owner (ADMIN_ID) ko koi remove nahin kar sakta.',
+      'Extra admin ko sab boards par poora panel access milta hai, aur wo bhi naye admin add ya remove kar sakta hai. Owner (ADMIN_ID) ko koi remove nahin kar sakta.',
     ];
     return send(chatId, lines.join('\n'), kb.admins(ids));
   }
@@ -143,13 +146,13 @@ export function createAdminGate({ db, api, logger, config, auth, adminState, bot
       }
     }
 
-    if (state.kind === 'bot_token') {
+    if (state.kind === 'bot_token' && isBoard) {
       if (!text) return send(chatId, 'Token bhejiye, ya Cancel dabaiye.', kb.cancel());
       try {
-        const added = await botManager.addBot({ token: text, label: 'helper' });
+        const added = await botManager.addBot(board, { token: text, label: 'helper' });
         adminState.clear(adminId);
-        logger.info('helper bot added', { bot_id: added.id });
-        await send(chatId, `Bot ${added.username ? '@' + added.username : ''} add ho gaya aur polling shuru ho gayi. Ye message delete kar dijiye, taaki token chat mein na rahe.`);
+        logger.info('helper bot added', { board, bot_id: added.id });
+        await send(chatId, `Bot ${added.username ? '@' + added.username : ''} is board mein add ho gaya aur polling shuru ho gayi. Ye message delete kar dijiye, taaki token chat mein na rahe.`);
         return showBots(chatId);
       } catch (err) {
         if (err instanceof BotLimitError || err instanceof DuplicateBotError) {
@@ -189,8 +192,7 @@ export function createAdminGate({ db, api, logger, config, auth, adminState, bot
 
       auth.touch(adminId);
       const state = adminState.get(adminId);
-      if (state && (state.kind === 'bot_token' || state.kind === 'admin_add')) return handleInput(adminId, chatId, msg, state);
-      if (state && state.kind === 'change_password') return handleInput(adminId, chatId, msg, state);
+      if (state && GATE_STATES.includes(state.kind)) return handleInput(adminId, chatId, msg, state);
       return inner.onMessage(msg);
     },
 
@@ -209,38 +211,40 @@ export function createAdminGate({ db, api, logger, config, auth, adminState, bot
       }
       if (data === 'pwd') {
         adminState.set(adminId, { kind: 'change_password' });
-        return send(chatId, `Naya admin password bhejiye (${MIN_PASSWORD}+ characters).`, kb.cancel());
+        return send(chatId, `Naya admin password bhejiye (${MIN_PASSWORD}+ characters). Ye password sabhi bots par chalega.`, kb.cancel());
       }
-      if (data === 'bots') return showBots(chatId);
-      if (data === 'admins' || data.startsWith('adm:')) {
-        if (data === 'admins') return showAdmins(chatId);
-        if (data === 'adm:add') {
-          adminState.set(adminId, { kind: 'admin_add' });
-          return send(chatId, 'Naye admin ka numeric Telegram user ID bhejiye.\n(Ye ID @userinfobot se milti hai.)', kb.cancel());
+      if (data === 'admins') return showAdmins(chatId);
+      if (data === 'adm:add') {
+        adminState.set(adminId, { kind: 'admin_add' });
+        return send(chatId, 'Naye admin ka numeric Telegram user ID bhejiye.\n(Ye ID @userinfobot se milti hai.)', kb.cancel());
+      }
+      if (data.startsWith('adm:rm:')) {
+        const id = data.slice('adm:rm:'.length);
+        const removed = await removeExtraAdmin(db, id);
+        logger.info('admin removed', { removed });
+        await send(chatId, removed ? `Admin ${id} remove ho gaya.` : 'Ye admin pehle se nahin hai.');
+        return showAdmins(chatId);
+      }
+
+      if (isBoard) {
+        if (data === 'bots') return showBots(chatId);
+        if (data === 'bot:add') {
+          if (!config.secretKey) return send(chatId, 'BOT_SECRET_KEY set nahin hai. Pehle server par ye variable set kijiye.', kb.back());
+          adminState.set(adminId, { kind: 'bot_token' });
+          return send(chatId, 'Helper bot ka token bhejiye (BotFather se). Bot ko group mein admin banaiye, "Invite Users via Link" permission ke saath.\n\nToken ka message delete kar dijiye.', kb.cancel());
         }
-        if (data.startsWith('adm:rm:')) {
-          const id = data.slice('adm:rm:'.length);
-          const removed = await removeExtraAdmin(db, id);
-          logger.info('admin removed', { removed });
-          await send(chatId, removed ? `Admin ${id} remove ho gaya.` : 'Ye admin pehle se nahin hai.');
-          return showAdmins(chatId);
+        if (data.startsWith('bot:rm:')) {
+          const id = Number(data.split(':')[2]);
+          return send(chatId, 'Is helper bot ko remove karna hai? Uska token delete ho jayega aur polling band ho jayegi. Aap baad mein naya token add kar sakte hain.', kb.confirmRm(id));
+        }
+        if (data.startsWith('bot:rmok:')) {
+          const id = Number(data.split(':')[2]);
+          const removed = await botManager.removeHelperBot(id);
+          await send(chatId, removed ? 'Helper bot remove ho gaya.' : 'Ye bot pehle hi nahin hai.');
+          return showBots(chatId);
         }
       }
-      if (data === 'bot:add') {
-        if (!config.secretKey) return send(chatId, 'BOT_SECRET_KEY set nahin hai. Pehle server par ye variable set kijiye.', kb.back());
-        adminState.set(adminId, { kind: 'bot_token' });
-        return send(chatId, 'Helper bot ka token bhejiye (BotFather se). Bot ko group mein admin banaiye, "Invite Users via Link" permission ke saath.\n\nToken ka message delete kar dijiye.', kb.cancel());
-      }
-      if (data.startsWith('bot:rm:')) {
-        const id = Number(data.split(':')[2]);
-        return send(chatId, 'Is helper bot ko remove karna hai? Uska token delete ho jayega aur polling band ho jayegi. Aap baad mein naya token add kar sakte hain.', kb.confirmRm(id));
-      }
-      if (data.startsWith('bot:rmok:')) {
-        const id = Number(data.split(':')[2]);
-        const removed = await botManager.removeHelperBot(id);
-        await send(chatId, removed ? 'Helper bot remove ho gaya.' : 'Ye bot pehle hi nahin hai.');
-        return showBots(chatId);
-      }
+
       if (data === 'menu' || data === 'cancel') adminState.clear(adminId);
       return inner.onCallback(query);
     },
@@ -248,5 +252,6 @@ export function createAdminGate({ db, api, logger, config, auth, adminState, bot
     isAdmin: inner.isAdmin,
     hasPassword,
     showBots,
+    showAdmins,
   };
 }

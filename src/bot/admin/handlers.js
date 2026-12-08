@@ -17,6 +17,7 @@ import {
   updateDestination,
 } from '../../db/repositories/destinations.js';
 import { createBroadcastDraft, cancelDraft, getBroadcast } from '../../db/repositories/broadcasts.js';
+import { getBackupChannel } from '../../services/backupChannel.js';
 import { countRecipients } from '../../db/repositories/users.js';
 import { currentSchemaVersion } from '../../db/database.js';
 import { getStartMessage, setStartMessage, resetStartMessage, renderStartMessage, DEFAULT_START_TEXT } from '../../services/startMessage.js';
@@ -42,7 +43,11 @@ export function parseLinkLine(line) {
   return { label, url };
 }
 
-export function createAdminHandlers({ db, api, logger, config, runner, adminState, botInfo, now = Date.now }) {
+/**
+ * Board panel: everything an admin does on one board's bot. `board` is 1-5.
+ * Every query is scoped to this board, so one board never sees another's data.
+ */
+export function createAdminHandlers({ db, board, api, logger, config, runner, adminState, botInfo, now = Date.now }) {
   const send = (chatId, text, replyMarkup) =>
     api.call('sendMessage', {
       chat_id: chatId,
@@ -50,12 +55,12 @@ export function createAdminHandlers({ db, api, logger, config, runner, adminStat
       ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
     });
 
-  const showMenu = (chatId) => send(chatId, texts.mainMenu(runner.isRunning()), keyboards.mainMenu());
+  const showMenu = (chatId) => send(chatId, texts.mainMenu(board, runner.isRunning()), keyboards.mainMenu());
 
   async function showDestination(chatId, id) {
-    const dest = await getActiveById(db, id);
+    const dest = await getActiveById(db, board, id);
     if (!dest) return send(chatId, 'That destination no longer exists.', keyboards.backToMenu());
-    const stats = await buildDestinationStats(db, dest.id, now());
+    const stats = await buildDestinationStats(db, board, dest.id, now());
     return send(chatId, texts.destinationDetail(dest, stats), keyboards.destinationDetail(dest));
   }
 
@@ -95,7 +100,7 @@ export function createAdminHandlers({ db, api, logger, config, runner, adminStat
     }
 
     try {
-      const dest = await createDestination(db, {
+      const dest = await createDestination(db, board, {
         chatId: String(chat.id),
         title: String(chat.title || 'Untitled chat').slice(0, 120),
         username: chat.username ?? null,
@@ -124,19 +129,19 @@ export function createAdminHandlers({ db, api, logger, config, runner, adminStat
 
     if (state.kind === 'start_msg') {
       if (text === '-') {
-        await resetStartMessage(db);
+        await resetStartMessage(db, board);
         adminState.clear(adminId);
         return send(chatId, 'Start message reset to the default.', keyboards.backToMenu());
       }
       const value = validateText(text, LIMITS.WELCOME_TEXT, 'Start message');
-      await setStartMessage(db, value);
+      await setStartMessage(db, board, value);
       adminState.clear(adminId);
       logger.info('start message updated');
       await send(chatId, 'Start message saved. This is what users will see:');
-      return send(chatId, await renderStartMessage(db, msg.from), keyboards.backToMenu());
+      return send(chatId, await renderStartMessage(db, board, msg.from), keyboards.backToMenu());
     }
 
-    const dest = await getActiveById(db, state.destId ?? -1);
+    const dest = await getActiveById(db, board, state.destId ?? -1);
     if (state.kind !== 'broadcast' && !dest) {
       adminState.clear(adminId);
       return showMenu(chatId);
@@ -156,7 +161,8 @@ export function createAdminHandlers({ db, api, logger, config, runner, adminStat
         return send(chatId, 'Please send a photo or a video (not a file). Send /cancel to stop.', keyboards.cancelInput());
       }
       const result = await storeWelcomeMedia({
-        db, api, logger, config, destinationId: dest.id, media, now: now(),
+        db, api, logger, destinationId: dest.id, media, now: now(),
+        backupChannelId: await getBackupChannel(db, config),
       });
       adminState.clear(adminId);
       const kind = media.type === 'video' ? 'Welcome video' : 'Welcome image';
@@ -201,7 +207,7 @@ export function createAdminHandlers({ db, api, logger, config, runner, adminStat
       let draft;
       if (msg.photo) {
         const caption = String(msg.caption ?? '').trim();
-        draft = await createBroadcastDraft(db, {
+        draft = await createBroadcastDraft(db, board, {
           adminId,
           kind: 'photo',
           text: caption === '' ? null : validateText(caption, LIMITS.BROADCAST_CAPTION, 'Caption'),
@@ -209,7 +215,7 @@ export function createAdminHandlers({ db, api, logger, config, runner, adminStat
           now: now(),
         });
       } else if (text !== '') {
-        draft = await createBroadcastDraft(db, {
+        draft = await createBroadcastDraft(db, board, {
           adminId,
           kind: 'text',
           text: validateText(text, LIMITS.BROADCAST_TEXT, 'Broadcast text'),
@@ -232,12 +238,12 @@ export function createAdminHandlers({ db, api, logger, config, runner, adminStat
     } else {
       await send(chatId, draft.text);
     }
-    return send(chatId, texts.broadcastPreview(draft, await countRecipients(db)), keyboards.broadcastPreview(draft.id));
+    return send(chatId, texts.broadcastPreview(draft, await countRecipients(db, board)), keyboards.broadcastPreview(draft.id));
   }
 
   async function handleBroadcastDecision(adminId, chatId, decision, id) {
     const draft = await getBroadcast(db, id);
-    if (!draft || String(draft.admin_id) !== String(adminId)) {
+    if (!draft || Number(draft.board_no) !== board || String(draft.admin_id) !== String(adminId)) {
       return send(chatId, 'That broadcast draft was not found.', keyboards.backToMenu());
     }
     if (decision === 'no') {
@@ -262,7 +268,7 @@ export function createAdminHandlers({ db, api, logger, config, runner, adminStat
   }
 
   async function handleDestinationAction(adminId, chatId, id, action) {
-    const dest = await getActiveById(db, id);
+    const dest = await getActiveById(db, board, id);
     if (!dest) return send(chatId, 'That destination no longer exists.', keyboards.backToMenu());
     if (!action) return showDestination(chatId, id);
 
@@ -298,7 +304,7 @@ export function createAdminHandlers({ db, api, logger, config, runner, adminStat
           keyboards.destinationDetail(dest));
       }
       case 'stats':
-        return send(chatId, texts.destinationStats(dest, await buildDestinationStats(db, id, now())),
+        return send(chatId, texts.destinationStats(dest, await buildDestinationStats(db, board, id, now())),
           keyboards.destinationDetail(dest));
       case 'rm':
         return send(chatId,
@@ -330,18 +336,18 @@ export function createAdminHandlers({ db, api, logger, config, runner, adminStat
         adminState.clear(adminId);
         return showMenu(chatId);
       case 'stats':
-        return send(chatId, texts.stats(await buildStats(db, now())), keyboards.backToMenu());
+        return send(chatId, texts.stats(await buildStats(db, board, now())), keyboards.backToMenu());
       case 'hist':
-        return send(chatId, texts.history(await recentJoinRequests(db, { limit: 15 })), keyboards.backToMenu());
+        return send(chatId, texts.history(await recentJoinRequests(db, board, { limit: 15 })), keyboards.backToMenu());
       case 'dests': {
-        const dests = await listActive(db);
+        const dests = await listActive(db, board);
         const body = dests.length
           ? `Destinations (${dests.length} of ${config.maxDestinations}). Tap one to configure it.`
           : 'No destinations yet. Use "Add destination".';
         return send(chatId, body, keyboards.destinationList(dests));
       }
       case 'add':
-        if (await countActive(db) >= config.maxDestinations) {
+        if (await countActive(db, board) >= config.maxDestinations) {
           return send(chatId, `You already have ${config.maxDestinations} destinations. Remove one first.`, keyboards.backToMenu());
         }
         adminState.set(adminId, { kind: 'add' });
@@ -354,13 +360,14 @@ export function createAdminHandlers({ db, api, logger, config, runner, adminStat
         return send(chatId, texts.promptBroadcast(), keyboards.cancelInput());
       case 'start':
         adminState.set(adminId, { kind: 'start_msg' });
-        return send(chatId, texts.promptStart(await getStartMessage(db) ?? DEFAULT_START_TEXT), keyboards.cancelInput());
+        return send(chatId, texts.promptStart(await getStartMessage(db, board) ?? DEFAULT_START_TEXT), keyboards.cancelInput());
       case 'help':
         return send(chatId, texts.help({
+          board,
           botUsername: botInfo.username,
-          activeDestinations: await countActive(db),
+          activeDestinations: await countActive(db, board),
           maxDestinations: config.maxDestinations,
-          recipients: await countRecipients(db),
+          recipients: await countRecipients(db, board),
           backupConfigured: Boolean(config.backupChannelId),
           schemaVersion: await currentSchemaVersion(db),
         }), keyboards.backToMenu());

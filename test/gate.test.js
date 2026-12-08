@@ -29,12 +29,12 @@ async function build() {
 
 test('first use asks to set a password, and the panel stays locked until it is set', async () => {
   const { db, api, app } = await build();
-  await app.handleUpdate(adminMsg('/admin'));
+  await app.handleBoardUpdate(1, adminMsg('/admin'));
   assert.match(lastText(api), /password abhi set nahin hai/);
-  assert.ok(!sentTexts(api).some((t) => t.includes('Admin panel')), 'menu not shown before password');
-  await app.handleUpdate(adminMsg('short'));
+  assert.ok(!sentTexts(api).some((t) => t.includes('admin panel')), 'menu not shown before password');
+  await app.handleBoardUpdate(1, adminMsg('short'));
   assert.match(lastText(api), /8/, 'too-short passwords are refused');
-  await app.handleUpdate(adminMsg('a-strong-passphrase'));
+  await app.handleBoardUpdate(1, adminMsg('a-strong-passphrase'));
   assert.ok(sentTexts(api).some((t) => /Password save ho gaya/.test(t)), 'save confirmation sent');
   const stored = db.raw.prepare("SELECT value FROM settings WHERE key = 'admin_password_hash'").get().value;
   assert.ok(stored.startsWith('scrypt$'));
@@ -43,48 +43,48 @@ test('first use asks to set a password, and the panel stays locked until it is s
 
 test('after lock, a wrong password is refused and the right one unlocks the panel', async () => {
   const { api, app } = await build();
-  await app.handleUpdate(adminMsg('/admin'));
-  await app.handleUpdate(adminMsg('a-strong-passphrase'));
-  await app.handleUpdate(adminBtn('lock'));
+  await app.handleBoardUpdate(1, adminMsg('/admin'));
+  await app.handleBoardUpdate(1, adminMsg('a-strong-passphrase'));
+  await app.handleBoardUpdate(1, adminBtn('lock'));
   assert.match(lastText(api), /Panel locked/);
 
-  await app.handleUpdate(adminBtn('menu'));
+  await app.handleBoardUpdate(1, adminBtn('menu'));
   assert.match(lastText(api), /locked hai/, 'buttons do nothing while locked');
 
-  await app.handleUpdate(adminMsg('/admin'));
-  await app.handleUpdate(adminMsg('wrong-guess-here'));
+  await app.handleBoardUpdate(1, adminMsg('/admin'));
+  await app.handleBoardUpdate(1, adminMsg('wrong-guess-here'));
   assert.match(lastText(api), /Wrong password/);
-  await app.handleUpdate(adminMsg('a-strong-passphrase'));
+  await app.handleBoardUpdate(1, adminMsg('a-strong-passphrase'));
   assert.ok(sentTexts(api).some((t) => /Unlocked/.test(t)), 'unlock confirmation sent');
-  assert.ok(sentTexts(api).some((t) => t.includes('Admin panel')));
+  assert.ok(sentTexts(api).some((t) => t.includes('admin panel')));
 });
 
 test('five wrong passwords lock the prompt for 15 minutes', async () => {
   const { api, app } = await build();
-  await app.handleUpdate(adminMsg('/admin'));
-  await app.handleUpdate(adminMsg('a-strong-passphrase'));
-  await app.handleUpdate(adminBtn('lock'));
-  await app.handleUpdate(adminMsg('/admin'));
-  for (let i = 0; i < 5; i += 1) await app.handleUpdate(adminMsg(`wrong-${i}-guess`));
+  await app.handleBoardUpdate(1, adminMsg('/admin'));
+  await app.handleBoardUpdate(1, adminMsg('a-strong-passphrase'));
+  await app.handleBoardUpdate(1, adminBtn('lock'));
+  await app.handleBoardUpdate(1, adminMsg('/admin'));
+  for (let i = 0; i < 5; i += 1) await app.handleBoardUpdate(1, adminMsg(`wrong-${i}-guess`));
   assert.match(lastText(api), /Too many wrong attempts/);
-  await app.handleUpdate(adminMsg('a-strong-passphrase'));
+  await app.handleBoardUpdate(1, adminMsg('a-strong-passphrase'));
   assert.match(lastText(api), /Too many wrong attempts/, 'correct password also refused during lockout');
 });
 
 test('helper bots screen lists bots after unlock and refuses token entry without BOT_SECRET_KEY', async () => {
   const { api, app } = await build();
-  await app.handleUpdate(adminMsg('/admin'));
-  await app.handleUpdate(adminMsg('a-strong-passphrase'));
-  await app.handleUpdate(adminBtn('bots'));
-  assert.match(lastText(api), /Helper bots \(0 of 5\)/);
+  await app.handleBoardUpdate(1, adminMsg('/admin'));
+  await app.handleBoardUpdate(1, adminMsg('a-strong-passphrase'));
+  await app.handleBoardUpdate(1, adminBtn('bots'));
+  assert.match(lastText(api), /helper bots \(0 of 5\)/);
   assert.match(lastText(api), /BOT_SECRET_KEY set nahin hai/);
-  await app.handleUpdate(adminBtn('bot:add'));
+  await app.handleBoardUpdate(1, adminBtn('bot:add'));
   assert.match(lastText(api), /BOT_SECRET_KEY set nahin hai/, 'add refused without a secret key');
 });
 
 test('a non-admin cannot reach the password prompt or helper bots screen', async () => {
   const { api, app } = await build();
-  await app.handleUpdate({
+  await app.handleBoardUpdate(1, {
     update_id: ++updateId,
     callback_query: { id: 'z', from: { id: 5555, is_bot: false, first_name: 'X' }, message: { message_id: 1, date: 1, chat: { id: 5555, type: 'private' } }, data: 'bots' },
   });

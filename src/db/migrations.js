@@ -137,4 +137,78 @@ export const MIGRATIONS = [
       ALTER TABLE destinations ADD COLUMN button2_url TEXT;
     `,
   },
+  {
+    version: 4,
+    name: 'boards',
+    // Five independent boards. Each board has its own bot token and its own
+    // destinations, join requests, users, broadcasts, start message and helper
+    // bots. Rows are tagged with board_no. Global values use board_no 0 (settings).
+    up: `
+      CREATE TABLE boards (
+        board_no    INTEGER PRIMARY KEY CHECK (board_no BETWEEN 1 AND 5),
+        label       TEXT NOT NULL,
+        token_enc   TEXT,
+        token_hint  TEXT,
+        telegram_id TEXT,
+        username    TEXT,
+        status      TEXT NOT NULL DEFAULT 'empty',
+        created_at  INTEGER NOT NULL,
+        updated_at  INTEGER NOT NULL
+      );
+      INSERT INTO boards (board_no, label, status, created_at, updated_at) VALUES
+        (1, 'Board 1', 'empty', 0, 0),
+        (2, 'Board 2', 'empty', 0, 0),
+        (3, 'Board 3', 'empty', 0, 0),
+        (4, 'Board 4', 'empty', 0, 0),
+        (5, 'Board 5', 'empty', 0, 0);
+
+      ALTER TABLE destinations ADD COLUMN board_no INTEGER NOT NULL DEFAULT 1;
+      DROP INDEX destinations_active_chat;
+      CREATE UNIQUE INDEX destinations_active_chat
+        ON destinations (board_no, chat_id) WHERE archived = 0;
+
+      ALTER TABLE join_requests ADD COLUMN board_no INTEGER NOT NULL DEFAULT 1;
+      CREATE INDEX join_requests_board_time ON join_requests (board_no, requested_at);
+
+      ALTER TABLE broadcasts ADD COLUMN board_no INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE bots ADD COLUMN board_no INTEGER NOT NULL DEFAULT 1;
+
+      CREATE TABLE bot_users_v4 (
+        board_no      INTEGER NOT NULL DEFAULT 1,
+        user_id       TEXT NOT NULL,
+        username      TEXT,
+        first_seen_at INTEGER NOT NULL,
+        last_seen_at  INTEGER NOT NULL,
+        blocked_at    INTEGER,
+        PRIMARY KEY (board_no, user_id)
+      );
+      INSERT INTO bot_users_v4 (board_no, user_id, username, first_seen_at, last_seen_at, blocked_at)
+        SELECT 1, user_id, username, first_seen_at, last_seen_at, blocked_at FROM bot_users;
+      DROP TABLE bot_users;
+      ALTER TABLE bot_users_v4 RENAME TO bot_users;
+
+      CREATE TABLE settings_v4 (
+        key      TEXT NOT NULL,
+        board_no INTEGER NOT NULL DEFAULT 0,
+        value    TEXT NOT NULL,
+        PRIMARY KEY (key, board_no)
+      );
+      INSERT INTO settings_v4 (key, board_no, value) SELECT key, 0, value FROM settings;
+      DROP TABLE settings;
+      ALTER TABLE settings_v4 RENAME TO settings;
+    `,
+  },
+  {
+    version: 5,
+    name: 'postgres_rollback_marker',
+    // Postgres only (see the Supabase migration history). No SQLite change.
+    up: 'SELECT 1;',
+  },
+  {
+    version: 6,
+    name: 'postgres_board_primary_keys',
+    // Postgres only: settings (key, board_no) and bot_users (board_no, user_id).
+    // SQLite already has these keys from version 4.
+    up: 'SELECT 1;',
+  },
 ];

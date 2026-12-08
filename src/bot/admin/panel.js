@@ -54,8 +54,10 @@ export const keyboards = {
 };
 
 export const texts = {
-  mainMenu: (runningBroadcast) => [
-    'Admin panel',
+  boardLabel: (board) => `Board ${board}`,
+
+  mainMenu: (board, runningBroadcast) => [
+    `Board ${board} · admin panel`,
     '',
     'Each destination (group or channel, up to 5) gets a "request received" DM when someone asks to join. Requests are never approved or declined by the bot.',
     runningBroadcast ? '\nA broadcast is currently sending.' : '',
@@ -176,7 +178,7 @@ export const texts = {
   ].join('\n'),
 
   help: (info) => [
-    'Status & setup',
+    `Board ${info.board} · status & setup`,
     '',
     `Bot: @${info.botUsername}`,
     `Active destinations: ${info.activeDestinations} of ${info.maxDestinations}`,

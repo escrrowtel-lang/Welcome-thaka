@@ -63,12 +63,12 @@ async function main() {
     polling: 'starting',
     lastPollOkAt: null,
     lastPollError: null,
-    broadcastRunning: () => app.runner.isRunning(),
+    broadcastRunning: () => app.anyBroadcastRunning(),
   };
 
   const app = createApp({
     config, db, api, logger, botInfo,
-    onBotStatus: (s) => logger.warn('helper bot needs a new token', { bot: s.label, status: s.status }),
+    onBotStatus: (s) => logger.warn('bot needs a new token', { kind: s.kind, board: s.board, status: s.status }),
   });
   await app.botManager.startAll();
 
@@ -90,8 +90,8 @@ async function main() {
 
   const polling = runPolling({
     api,
-    handle: app.handleUpdate,
-    onFatal: () => logger.error('primary bot token was rejected by Telegram; check BOT_TOKEN'),
+    handle: app.handleControlUpdate,
+    onFatal: () => logger.error('control bot token was rejected by Telegram; check BOT_TOKEN'),
     getOffset: async () => Number((await getSetting(db, OFFSET_KEY)) ?? 0),
     setOffset: (offset) => setSetting(db, OFFSET_KEY, offset),
     logger,
@@ -108,12 +108,12 @@ async function main() {
     },
   });
 
-  logger.info('polling started', { bot: botInfo.username });
+  logger.info('control polling started', { bot: botInfo.username });
   await polling;
 
   await app.botManager.stopAll();
   logger.info('waiting for an in-flight broadcast to finish before exit');
-  if (app.runner.active) await app.runner.active;
+  await app.waitForBroadcasts();
   if (health) await new Promise((resolve) => health.close(resolve));
   await db.close();
   logger.info('stopped');

@@ -10,9 +10,9 @@ const ist = (y, m, d, h = 0, min = 0) => Date.UTC(y, m - 1, d, h, min) - (5 * 60
 
 test('requests are bucketed into Kolkata days, including around midnight', async () => {
   const db = await memoryDb();
-  const d = await createDestination(db, { chatId: '-1', title: 'A', maxDestinations: 5 });
+  const d = await createDestination(db, 1, { chatId: '-1', title: 'A', maxDestinations: 5 });
   const add = async (at, user, status = 'sent') => {
-    await insertJoinRequestIfNew(db, { destinationId: d.id, userId: user, requestedAt: at, now: at });
+    await insertJoinRequestIfNew(db, 1, { destinationId: d.id, userId: user, requestedAt: at, now: at });
     const row = db.raw.prepare('SELECT id FROM join_requests WHERE user_id = ? AND requested_at = ?').get(String(user), at);
     await setDmResult(db, row.id, { status, now: at });
   };
@@ -22,7 +22,7 @@ test('requests are bucketed into Kolkata days, including around midnight', async
   await add(ist(2026, 10, 26, 12, 0), 4);       // within last 7 days
   await add(ist(2026, 10, 20, 12, 0), 5);       // older: lifetime only
 
-  const s = await buildStats(db, NOW);
+  const s = await buildStats(db, 1, NOW);
   assert.equal(s.overall.today.requests, 2);
   assert.equal(s.overall.today.dmSent, 1);
   assert.equal(s.overall.today.dmFailed, 1);
@@ -34,9 +34,9 @@ test('requests are bucketed into Kolkata days, including around midnight', async
 
 test('duplicate inserts do not inflate counts', async () => {
   const db = await memoryDb();
-  const d = await createDestination(db, { chatId: '-1', title: 'A', maxDestinations: 5 });
+  const d = await createDestination(db, 1, { chatId: '-1', title: 'A', maxDestinations: 5 });
   const at = ist(2026, 11, 1, 8, 0);
-  assert.equal(await insertJoinRequestIfNew(db, { destinationId: d.id, userId: 9, requestedAt: at }), true);
-  assert.equal(await insertJoinRequestIfNew(db, { destinationId: d.id, userId: 9, requestedAt: at }), false);
-  assert.equal((await buildStats(db, NOW)).overall.lifetime.requests, 1);
+  assert.equal(await insertJoinRequestIfNew(db, 1, { destinationId: d.id, userId: 9, requestedAt: at }), true);
+  assert.equal(await insertJoinRequestIfNew(db, 1, { destinationId: d.id, userId: 9, requestedAt: at }), false);
+  assert.equal((await buildStats(db, 1, NOW)).overall.lifetime.requests, 1);
 });

@@ -14,21 +14,23 @@ export const DEFAULT_START_TEXT = [
   'It does not approve or decline requests. Administrators handle those in Telegram.',
 ].join('\n');
 
+// Each board has its own start message (settings row with board_no = board).
+
 /** Returns the custom start text, or null when the default is in use. */
-export async function getStartMessage(db) {
-  return getSetting(db, KEY);
+export async function getStartMessage(db, board) {
+  return getSetting(db, KEY, board);
 }
 
-export async function setStartMessage(db, text) {
-  await setSetting(db, KEY, text);
+export async function setStartMessage(db, board, text) {
+  await setSetting(db, KEY, text, board);
 }
 
-export async function resetStartMessage(db) {
-  await deleteSetting(db, KEY);
+export async function resetStartMessage(db, board) {
+  await deleteSetting(db, KEY, board);
 }
 
-/** Renders the start message for a specific Telegram user. */
-export async function renderStartMessage(db, user) {
-  const template = (await getStartMessage(db)) ?? DEFAULT_START_TEXT;
+/** Renders the start message of one board for a specific Telegram user. */
+export async function renderStartMessage(db, board, user) {
+  const template = (await getStartMessage(db, board)) ?? DEFAULT_START_TEXT;
   return renderTemplate(template, buildTemplateVars({ user, chat: null })).slice(0, 4096);
 }

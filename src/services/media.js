@@ -32,20 +32,20 @@ export function welcomeMediaFromMessage(msg) {
 /**
  * @returns {Promise<{ok: boolean, backedUp: boolean, error: string | null, destination: object}>}
  */
-export async function storeWelcomeMedia({ db, api, logger, config, destinationId, media, now = Date.now() }) {
+export async function storeWelcomeMedia({ db, api, logger, backupChannelId = null, destinationId, media, now = Date.now() }) {
   let backupChatId = null;
   let backupMessageId = null;
   let error = null;
   const photoFileId = media.fileId;
 
-  if (config.backupChannelId) {
+  if (backupChannelId) {
     try {
       const message = await api.call(media.type === 'video' ? 'sendVideo' : 'sendPhoto', {
-        chat_id: config.backupChannelId,
+        chat_id: backupChannelId,
         [media.type === 'video' ? 'video' : 'photo']: photoFileId,
         caption: `Welcome ${media.type} for destination #${destinationId}`,
       });
-      backupChatId = String(config.backupChannelId);
+      backupChatId = String(backupChannelId);
       backupMessageId = message.message_id;
     } catch (err) {
       const c = classifyError(err);
