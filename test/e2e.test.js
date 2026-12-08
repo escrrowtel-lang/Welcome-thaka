@@ -74,6 +74,9 @@ test('end to end: join request is recorded, DM sent, nothing approved, clean shu
       PATH: process.env.PATH,
       BOT_TOKEN: TOKEN,
       ADMIN_ID,
+      // Empty values stop bootstrap.js from loading a real DATABASE_URL or BOT_TOKEN from a
+      // .env file on the server. Without this, the test writes into the production database.
+      DATABASE_URL: '',
       DATABASE_PATH: dbFile,
       HEALTH_PORT: '0',
       LOG_LEVEL: 'warn',
