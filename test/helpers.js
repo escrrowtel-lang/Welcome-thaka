@@ -1,5 +1,6 @@
 // Shared test helpers: in-memory database, a recording fake Telegram API, and config.
-import { openDatabase, migrate } from '../src/db/database.js';
+import { openDb } from '../src/db/client.js';
+import { migrate } from '../src/db/database.js';
 import { loadConfig } from '../src/config.js';
 import { silentLogger } from '../src/logger.js';
 import { TelegramApiError } from '../src/telegram/client.js';
@@ -19,9 +20,9 @@ export function testConfig(overrides = {}) {
   });
 }
 
-export function memoryDb() {
-  const db = openDatabase(':memory:');
-  migrate(db, { databasePath: null });
+export async function memoryDb() {
+  const db = await openDb({ databasePath: ':memory:' });
+  await migrate(db, { databasePath: null });
   return db;
 }
 

@@ -146,7 +146,7 @@ export async function sendWelcomeDm({ api, logger, dest, vars, userChatId, chatU
  */
 export async function handleJoinRequest({ db, api, logger, botKey = null, now = Date.now() }, joinRequest) {
   const chatId = String(joinRequest.chat?.id ?? '');
-  const dest = findActiveByChatId(db, chatId);
+  const dest = await findActiveByChatId(db, chatId);
   if (!dest) return { outcome: 'ignored', reason: 'unknown_chat' };
   if (!dest.enabled) return { outcome: 'ignored', reason: 'destination_disabled' };
 
@@ -159,7 +159,7 @@ export async function handleJoinRequest({ db, api, logger, botKey = null, now = 
   const userId = joinRequest.from?.id;
   if (userId == null) return { outcome: 'ignored', reason: 'no_user' };
 
-  const inserted = insertJoinRequestIfNew(db, {
+  const inserted = await insertJoinRequestIfNew(db, {
     destinationId: dest.id,
     userId,
     username: joinRequest.from?.username ?? null,
@@ -182,8 +182,8 @@ export async function handleJoinRequest({ db, api, logger, botKey = null, now = 
     chatUsername: joinRequest.chat?.username ?? null,
   });
 
-  const row = findJoinRequest(db, { destinationId: dest.id, userId, requestedAt });
-  setDmResult(db, row.id, {
+  const row = await findJoinRequest(db, { destinationId: dest.id, userId, requestedAt });
+  await setDmResult(db, row.id, {
     status: result.status,
     reason: result.reason,
     error: result.error,

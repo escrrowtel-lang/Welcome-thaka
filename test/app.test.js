@@ -42,8 +42,8 @@ const callback = (data, from = Number(ADMIN_ID)) => ({
   },
 });
 
-function build(handlers = {}) {
-  const db = memoryDb();
+async function build(handlers = {}) {
+  const db = await memoryDb();
   const api = fakeApi({
     getChat: () => ({ id: -1005, type: 'supergroup', title: 'Dev Club', username: 'devclub' }),
     getChatMember: () => ({ status: 'administrator', can_invite_users: true }),
@@ -57,24 +57,24 @@ function build(handlers = {}) {
 }
 
 test('non-admins cannot open the panel or press admin buttons', async () => {
-  const { db, api, app } = build();
+  const { db, api, app } = await build();
   await app.handleUpdate(callback('stats', 5555));
   assert.deepEqual(api.methods(), ['answerCallbackQuery']);
   await app.handleUpdate(userMessage('/admin', 5555));
   assert.ok(!api.methods().includes('sendMessage') || api.calls.find((c) => c.method === 'sendMessage').params.text.indexOf('Admin panel') === -1);
-  assert.equal(listActive(db).length, 0);
+  assert.equal((await listActive(db)).length, 0);
 });
 
 test('/start from a visitor gets a neutral reply and is recorded for broadcasts', async () => {
-  const { db, api, app } = build();
+  const { db, api, app } = await build();
   await app.handleUpdate(userMessage('/start', 7001));
   assert.equal(api.calls[0].method, 'sendMessage');
   assert.match(api.calls[0].params.text, /does not approve or decline/);
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM bot_users WHERE user_id = '7001'").get().n, 1);
+  assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM bot_users WHERE user_id = '7001'").get().n, 1);
 });
 
 test('admin opens the panel with the main menu', async () => {
-  const { api, app } = build();
+  const { api, app } = await build();
   await app.handleUpdate(adminMessage('/admin'));
   const sent = api.calls.find((c) => c.method === 'sendMessage');
   assert.match(sent.params.text, /Admin panel/);
@@ -82,52 +82,52 @@ test('admin opens the panel with the main menu', async () => {
 });
 
 test('admin adds a destination after the bot is verified as an administrator', async () => {
-  const { db, api, app } = build();
+  const { db, api, app } = await build();
   await app.handleUpdate(callback('add'));
   await app.handleUpdate(adminMessage('@devclub'));
   assert.ok(api.methods().includes('getChat'));
   assert.ok(api.methods().includes('getChatMember'));
-  const [dest] = listActive(db);
+  const [dest] = await listActive(db);
   assert.equal(dest.title, 'Dev Club');
   assert.equal(dest.chat_id, '-1005');
   assert.equal(dest.enabled, 1);
 });
 
 test('a destination is refused when the bot lacks invite permission', async () => {
-  const { db, app } = build({ getChatMember: () => ({ status: 'administrator', can_invite_users: false }) });
+  const { db, app } = await build({ getChatMember: () => ({ status: 'administrator', can_invite_users: false }) });
   await app.handleUpdate(callback('add'));
   await app.handleUpdate(adminMessage('@devclub'));
-  assert.equal(listActive(db).length, 0);
+  assert.equal((await listActive(db)).length, 0);
 });
 
 test('the sixth destination is refused in the panel', async () => {
-  const { db, app } = build();
+  const { db, app } = await build();
   for (let i = 1; i <= 5; i += 1) {
-    db.prepare(`INSERT INTO destinations (chat_id, title, enabled, archived, created_at, updated_at)
+    db.raw.prepare(`INSERT INTO destinations (chat_id, title, enabled, archived, created_at, updated_at)
                 VALUES (?, ?, 1, 0, 1, 1)`).run(`-200${i}`, `Chat ${i}`);
   }
   const { api } = { api: null };
   void api;
   await app.handleUpdate(callback('add'));
-  assert.equal(listActive(db).length, 5);
+  assert.equal((await listActive(db)).length, 5);
 });
 
 test('welcome text saved from the panel is stored as plain text', async () => {
-  const { db, app } = build();
-  db.prepare(`INSERT INTO destinations (chat_id, title, enabled, archived, created_at, updated_at)
+  const { db, app } = await build();
+  db.raw.prepare(`INSERT INTO destinations (chat_id, title, enabled, archived, created_at, updated_at)
               VALUES ('-3001', 'Chat', 1, 0, 1, 1)`).run();
-  const id = db.prepare("SELECT id FROM destinations WHERE chat_id = '-3001'").get().id;
+  const id = db.raw.prepare("SELECT id FROM destinations WHERE chat_id = '-3001'").get().id;
   await app.handleUpdate(callback(`d:${id}:txt`));
   await app.handleUpdate(adminMessage('<b>Hi</b> {first_name}, pending review.'));
-  const row = db.prepare('SELECT welcome_text FROM destinations WHERE id = ?').get(id);
+  const row = db.raw.prepare('SELECT welcome_text FROM destinations WHERE id = ?').get(id);
   assert.equal(row.welcome_text, '<b>Hi</b> {first_name}, pending review.');
 });
 
 test('disabling a destination stops its join requests being recorded', async () => {
-  const { db, api, app } = build();
-  db.prepare(`INSERT INTO destinations (chat_id, title, enabled, archived, created_at, updated_at)
+  const { db, api, app } = await build();
+  db.raw.prepare(`INSERT INTO destinations (chat_id, title, enabled, archived, created_at, updated_at)
               VALUES ('-4001', 'Chat', 1, 0, 1, 1)`).run();
-  const id = db.prepare("SELECT id FROM destinations WHERE chat_id = '-4001'").get().id;
+  const id = db.raw.prepare("SELECT id FROM destinations WHERE chat_id = '-4001'").get().id;
   await app.handleUpdate(callback(`d:${id}:off`));
   await app.handleUpdate({
     update_id: ++updateId,
@@ -138,13 +138,13 @@ test('disabling a destination stops its join requests being recorded', async () 
       date: Math.floor(NOW / 1000),
     },
   });
-  assert.equal(countRequests(db, { from: 0, to: Infinity }).requests, 0);
+  assert.equal((await countRequests(db, { from: 0, to: Infinity })).requests, 0);
   assert.ok(!api.methods().includes('approveChatJoinRequest'));
 });
 
 test('a join request through the update pipeline records the request and DMs the user', async () => {
-  const { db, api, app } = build();
-  db.prepare(`INSERT INTO destinations (chat_id, title, enabled, archived, created_at, updated_at)
+  const { db, api, app } = await build();
+  db.raw.prepare(`INSERT INTO destinations (chat_id, title, enabled, archived, created_at, updated_at)
               VALUES ('-5001', 'Pipeline Chat', 1, 0, 1, 1)`).run();
   const update = {
     update_id: ++updateId,
@@ -158,46 +158,46 @@ test('a join request through the update pipeline records the request and DMs the
   const first = await app.handleUpdate(update);
   assert.equal(first.outcome, 'recorded');
   assert.equal(await app.handleUpdate(update).then((r) => r.outcome), 'duplicate_update');
-  assert.equal(countRequests(db, { from: 0, to: Infinity }).requests, 1);
+  assert.equal((await countRequests(db, { from: 0, to: Infinity })).requests, 1);
   assert.equal(api.calls.filter((c) => c.method === 'sendMessage').length, 1);
   assert.ok(!api.methods().includes('approveChatJoinRequest'));
   assert.ok(!api.methods().includes('declineChatJoinRequest'));
 });
 
 test('a broadcast must be confirmed, and the preview lists the recipient count', async () => {
-  const { db, api, app } = build();
-  db.prepare("INSERT INTO bot_users (user_id, first_seen_at, last_seen_at) VALUES ('7001', 1, 1)").run();
+  const { db, api, app } = await build();
+  db.raw.prepare("INSERT INTO bot_users (user_id, first_seen_at, last_seen_at) VALUES ('7001', 1, 1)").run();
   await app.handleUpdate(callback('bc'));
   await app.handleUpdate(adminMessage('Announcement text'));
   const preview = api.calls.filter((c) => c.method === 'sendMessage').at(-1);
   assert.match(preview.params.text, /Recipients right now: 1/);
-  const draft = db.prepare("SELECT id, status FROM broadcasts").get();
+  const draft = db.raw.prepare("SELECT id, status FROM broadcasts").get();
   assert.equal(draft.status, 'draft', 'nothing is sent until confirmed');
   assert.equal(api.calls.filter((c) => c.params.text === 'Announcement text' && String(c.params.chat_id) === ADMIN_ID).length, 1, 'preview shown to admin only');
   assert.equal(api.calls.filter((c) => c.method === 'sendMessage' && String(c.params.chat_id) === '7001').length, 0);
 
   await app.handleUpdate(callback(`bc:ok:${draft.id}`));
   await app.runner.active;
-  assert.equal(db.prepare('SELECT status FROM broadcasts WHERE id = ?').get(draft.id).status, 'completed');
+  assert.equal(db.raw.prepare('SELECT status FROM broadcasts WHERE id = ?').get(draft.id).status, 'completed');
 });
 
 test('cancelling a broadcast sends nothing', async () => {
-  const { db, api, app } = build();
-  db.prepare("INSERT INTO bot_users (user_id, first_seen_at, last_seen_at) VALUES ('7001', 1, 1)").run();
+  const { db, api, app } = await build();
+  db.raw.prepare("INSERT INTO bot_users (user_id, first_seen_at, last_seen_at) VALUES ('7001', 1, 1)").run();
   await app.handleUpdate(callback('bc'));
   await app.handleUpdate(adminMessage('Do not send'));
-  const draft = db.prepare('SELECT id FROM broadcasts').get();
+  const draft = db.raw.prepare('SELECT id FROM broadcasts').get();
   await app.handleUpdate(callback(`bc:no:${draft.id}`));
-  assert.equal(db.prepare('SELECT status FROM broadcasts WHERE id = ?').get(draft.id).status, 'cancelled');
+  assert.equal(db.raw.prepare('SELECT status FROM broadcasts WHERE id = ?').get(draft.id).status, 'cancelled');
   assert.equal(api.calls.filter((c) => String(c.params.chat_id) === '7001').length, 0);
 });
 
 test('a duplicate confirm press does not start a second broadcast', async () => {
-  const { db, api, app } = build();
-  db.prepare("INSERT INTO bot_users (user_id, first_seen_at, last_seen_at) VALUES ('7001', 1, 1)").run();
+  const { db, api, app } = await build();
+  db.raw.prepare("INSERT INTO bot_users (user_id, first_seen_at, last_seen_at) VALUES ('7001', 1, 1)").run();
   await app.handleUpdate(callback('bc'));
   await app.handleUpdate(adminMessage('Once only'));
-  const draft = db.prepare('SELECT id FROM broadcasts').get();
+  const draft = db.raw.prepare('SELECT id FROM broadcasts').get();
   await app.handleUpdate(callback(`bc:ok:${draft.id}`));
   await app.handleUpdate(callback(`bc:ok:${draft.id}`));
   await app.runner.active;
@@ -218,17 +218,17 @@ test('every callback_data value stays within Telegram\'s 64-byte limit', () => {
 });
 
 test('the admin check is exact and rejects lookalike IDs', async () => {
-  const { app } = build();
-  assert.equal(app.admin.isAdmin(Number(ADMIN_ID)), true);
-  assert.equal(app.admin.isAdmin(String(ADMIN_ID)), true);
-  assert.equal(app.admin.isAdmin(`${ADMIN_ID}0`), false);
-  assert.equal(app.admin.isAdmin(undefined), false);
+  const { app } = await build();
+  assert.equal(await app.admin.isAdmin(Number(ADMIN_ID)), true);
+  assert.equal(await app.admin.isAdmin(String(ADMIN_ID)), true);
+  assert.equal(await app.admin.isAdmin(`${ADMIN_ID}0`), false);
+  assert.equal(await app.admin.isAdmin(undefined), false);
 });
 
 void updateDestination;
 
 test('admin can edit the /start message; visitors receive it rendered per user', async () => {
-  const { api, app, db } = build();
+  const { api, app, db } = await build();
   await app.handleUpdate(callback('start'));
   await app.handleUpdate(adminMessage('Welcome {first_name}! Your request is pending.'));
   api.calls.length = 0;
@@ -236,17 +236,17 @@ test('admin can edit the /start message; visitors receive it rendered per user',
   const sent = api.calls.find((c) => c.method === 'sendMessage');
   assert.equal(String(sent.params.chat_id), '7100');
   assert.equal(sent.params.text, 'Welcome Visitor! Your request is pending.');
-  assert.equal(db.prepare("SELECT value FROM settings WHERE key = 'start_message'").get().value,
+  assert.equal(db.raw.prepare("SELECT value FROM settings WHERE key = 'start_message'").get().value,
     'Welcome {first_name}! Your request is pending.');
 });
 
 test('sending "-" restores the default /start message', async () => {
-  const { api, app, db } = build();
+  const { api, app, db } = await build();
   await app.handleUpdate(callback('start'));
   await app.handleUpdate(adminMessage('Custom'));
   await app.handleUpdate(callback('start'));
   await app.handleUpdate(adminMessage('-'));
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM settings WHERE key = 'start_message'").get().n, 0);
+  assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM settings WHERE key = 'start_message'").get().n, 0);
   api.calls.length = 0;
   await app.handleUpdate(userMessage('/start', 7101));
   const sent = api.calls.find((c) => c.method === 'sendMessage');
@@ -254,18 +254,18 @@ test('sending "-" restores the default /start message', async () => {
 });
 
 test('non-admins cannot open the start-message editor or change it', async () => {
-  const { db, api, app } = build();
+  const { db, api, app } = await build();
   await app.handleUpdate(callback('start', 5555));
   await app.handleUpdate(userMessage('Hijack text', 5555));
   const texts = api.calls.filter((c) => c.method === 'sendMessage').map((c) => c.params.text ?? '');
   assert.ok(texts.every((t) => !t.includes('Send the message users get')), 'editor prompt never reached a non-admin');
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM settings WHERE key = 'start_message'").get().n, 0);
+  assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM settings WHERE key = 'start_message'").get().n, 0);
 });
 
 test('start message longer than the limit is refused with a clear error', async () => {
-  const { db, api, app } = build();
+  const { db, api, app } = await build();
   await app.handleUpdate(callback('start'));
   await app.handleUpdate(adminMessage('x'.repeat(1001)));
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM settings WHERE key = 'start_message'").get().n, 0);
+  assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM settings WHERE key = 'start_message'").get().n, 0);
   assert.match(api.calls.at(-1).params.text, /1000 characters or fewer/);
 });

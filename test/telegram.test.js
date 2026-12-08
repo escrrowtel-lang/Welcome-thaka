@@ -47,7 +47,7 @@ test('network errors never expose the request URL or token', async () => {
   });
 });
 
-test('classifyError maps Telegram descriptions to stable reasons', () => {
+test('classifyError maps Telegram descriptions to stable reasons', async () => {
   const e = (code, description) => new TelegramApiError('sendMessage', code, description);
   assert.equal(classifyError(e(403, 'Forbidden: bot was blocked by the user')).reason, DELIVERY_REASONS.BLOCKED);
   assert.equal(classifyError(e(400, 'Bad Request: chat not found')).reason, DELIVERY_REASONS.CHAT_UNAVAILABLE);
@@ -58,6 +58,6 @@ test('classifyError maps Telegram descriptions to stable reasons', () => {
   assert.equal(classifyError(new Error('boom')).reason, DELIVERY_REASONS.API_ERROR);
 });
 
-test('logger redacts bot tokens', () => {
+test('logger redacts bot tokens', async () => {
   assert.equal(redact(`token is ${TOKEN} ok`), 'token is [REDACTED_TOKEN] ok');
 });

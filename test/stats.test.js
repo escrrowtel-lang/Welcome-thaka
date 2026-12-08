@@ -8,21 +8,21 @@ import { createDestination } from '../src/db/repositories/destinations.js';
 // IST day boundaries for NOW (2026-11-01 11:30 IST): today starts 2026-11-01 00:00 IST.
 const ist = (y, m, d, h = 0, min = 0) => Date.UTC(y, m - 1, d, h, min) - (5 * 60 + 30) * 60000;
 
-test('requests are bucketed into Kolkata days, including around midnight', () => {
-  const db = memoryDb();
-  const d = createDestination(db, { chatId: '-1', title: 'A', maxDestinations: 5 });
-  const add = (at, user, status = 'sent') => {
-    insertJoinRequestIfNew(db, { destinationId: d.id, userId: user, requestedAt: at, now: at });
-    const row = db.prepare('SELECT id FROM join_requests WHERE user_id = ? AND requested_at = ?').get(String(user), at);
-    setDmResult(db, row.id, { status, now: at });
+test('requests are bucketed into Kolkata days, including around midnight', async () => {
+  const db = await memoryDb();
+  const d = await createDestination(db, { chatId: '-1', title: 'A', maxDestinations: 5 });
+  const add = async (at, user, status = 'sent') => {
+    await insertJoinRequestIfNew(db, { destinationId: d.id, userId: user, requestedAt: at, now: at });
+    const row = db.raw.prepare('SELECT id FROM join_requests WHERE user_id = ? AND requested_at = ?').get(String(user), at);
+    await setDmResult(db, row.id, { status, now: at });
   };
-  add(ist(2026, 11, 1, 0, 1), 1);        // today, one minute after midnight
-  add(ist(2026, 11, 1, 9, 0), 2, 'failed'); // today
-  add(ist(2026, 10, 31, 23, 59), 3);      // yesterday, one minute before midnight
-  add(ist(2026, 10, 26, 12, 0), 4);       // within last 7 days
-  add(ist(2026, 10, 20, 12, 0), 5);       // older: lifetime only
+  await add(ist(2026, 11, 1, 0, 1), 1);        // today, one minute after midnight
+  await add(ist(2026, 11, 1, 9, 0), 2, 'failed'); // today
+  await add(ist(2026, 10, 31, 23, 59), 3);      // yesterday, one minute before midnight
+  await add(ist(2026, 10, 26, 12, 0), 4);       // within last 7 days
+  await add(ist(2026, 10, 20, 12, 0), 5);       // older: lifetime only
 
-  const s = buildStats(db, NOW);
+  const s = await buildStats(db, NOW);
   assert.equal(s.overall.today.requests, 2);
   assert.equal(s.overall.today.dmSent, 1);
   assert.equal(s.overall.today.dmFailed, 1);
@@ -32,11 +32,11 @@ test('requests are bucketed into Kolkata days, including around midnight', () =>
   assert.equal(s.destinations[0].stats.today.requests, 2);
 });
 
-test('duplicate inserts do not inflate counts', () => {
-  const db = memoryDb();
-  const d = createDestination(db, { chatId: '-1', title: 'A', maxDestinations: 5 });
+test('duplicate inserts do not inflate counts', async () => {
+  const db = await memoryDb();
+  const d = await createDestination(db, { chatId: '-1', title: 'A', maxDestinations: 5 });
   const at = ist(2026, 11, 1, 8, 0);
-  assert.equal(insertJoinRequestIfNew(db, { destinationId: d.id, userId: 9, requestedAt: at }), true);
-  assert.equal(insertJoinRequestIfNew(db, { destinationId: d.id, userId: 9, requestedAt: at }), false);
-  assert.equal(buildStats(db, NOW).overall.lifetime.requests, 1);
+  assert.equal(await insertJoinRequestIfNew(db, { destinationId: d.id, userId: 9, requestedAt: at }), true);
+  assert.equal(await insertJoinRequestIfNew(db, { destinationId: d.id, userId: 9, requestedAt: at }), false);
+  assert.equal((await buildStats(db, NOW)).overall.lifetime.requests, 1);
 });

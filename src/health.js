@@ -4,7 +4,7 @@
 import http from 'node:http';
 
 export function createHealthServer({ host, port, state, db, now = Date.now }) {
-  return http.createServer((req, res) => {
+  return http.createServer(async (req, res) => {
     if (req.method !== 'GET' || req.url !== '/health') {
       res.writeHead(404, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ status: 'not_found' }));
@@ -13,7 +13,7 @@ export function createHealthServer({ host, port, state, db, now = Date.now }) {
 
     let databaseOk = true;
     try {
-      db.prepare('SELECT 1').get();
+      await db.get('SELECT 1 AS ok');
     } catch {
       databaseOk = false;
     }

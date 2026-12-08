@@ -54,6 +54,12 @@ export function loadConfig(env = process.env) {
 
   const databasePath = (env.DATABASE_PATH ?? '').trim() || './data/bot.sqlite';
 
+  // Production: Supabase Postgres connection string. When set, it is used instead of SQLite.
+  const databaseUrl = (env.DATABASE_URL ?? '').trim() || null;
+  if (databaseUrl && !/^postgres(ql)?:\/\/[^\s]+$/.test(databaseUrl)) {
+    problems.push('DATABASE_URL must start with postgresql:// (copy it from Supabase, Connect screen)');
+  }
+
   const healthPort = int(env, 'HEALTH_PORT', 8787, { min: 0, max: 65535 }, problems);
   const broadcastPerSecond = int(env, 'BROADCAST_PER_SECOND', 20, { min: 1, max: 30 }, problems);
 
@@ -86,6 +92,7 @@ export function loadConfig(env = process.env) {
     adminId,
     backupChannelId,
     databasePath,
+    databaseUrl,
     healthPort,
     healthHost: '127.0.0.1',
     broadcastPerSecond,

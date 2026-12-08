@@ -35,9 +35,9 @@ export function createApp({ config, db, api, logger, botInfo, now = Date.now, sl
    * retry, not silent loss.
    */
   async function handleUpdate(update) {
-    if (hasProcessedUpdate(db, PRIMARY_KEY, update.update_id)) return { outcome: 'duplicate_update' };
+    if (await hasProcessedUpdate(db, PRIMARY_KEY, update.update_id)) return { outcome: 'duplicate_update' };
     const result = await route(update);
-    markUpdateProcessed(db, PRIMARY_KEY, update.update_id, now());
+    await markUpdateProcessed(db, PRIMARY_KEY, update.update_id, now());
     return result;
   }
 

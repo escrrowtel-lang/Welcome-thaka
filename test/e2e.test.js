@@ -9,7 +9,8 @@ import { mkdtempSync, existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { openDatabase, migrate } from '../src/db/database.js';
+import { openDb } from '../src/db/client.js';
+import { migrate } from '../src/db/database.js';
 import { createDestination } from '../src/db/repositories/destinations.js';
 import { TOKEN, ADMIN_ID, NOW } from './helpers.js';
 
@@ -56,10 +57,10 @@ test('end to end: join request is recorded, DM sent, nothing approved, clean shu
   const dbFile = path.join(dir, 'bot.sqlite');
 
   // Seed the destination the mock join request refers to.
-  const seed = openDatabase(dbFile);
-  migrate(seed, { databasePath: dbFile });
-  createDestination(seed, { chatId: String(CHAT_ID), title: 'E2E Chat', maxDestinations: 5 });
-  seed.prepare("UPDATE destinations SET welcome_text = 'Hi {first_name}, {chat_title} request is pending.' WHERE chat_id = ?")
+  const seed = await openDb({ databasePath: dbFile });
+  await migrate(seed, { databasePath: dbFile });
+  await createDestination(seed, { chatId: String(CHAT_ID), title: 'E2E Chat', maxDestinations: 5 });
+  seed.raw.prepare("UPDATE destinations SET welcome_text = 'Hi {first_name}, {chat_title} request is pending.' WHERE chat_id = ?")
     .run(String(CHAT_ID));
   seed.close();
 
@@ -109,11 +110,11 @@ test('end to end: join request is recorded, DM sent, nothing approved, clean shu
   assert.ok(!methods.includes('approveChatJoinRequest'), 'never approves');
   assert.ok(!methods.includes('declineChatJoinRequest'), 'never declines');
 
-  const check = openDatabase(dbFile);
-  const row = check.prepare('SELECT dm_status, dm_reason FROM join_requests').get();
+  const check = await openDb({ databasePath: dbFile });
+  const row = check.raw.prepare('SELECT dm_status, dm_reason FROM join_requests').get();
   assert.equal(row.dm_status, 'sent');
   assert.equal(row.dm_reason, 'delivered');
-  const processed = check.prepare('SELECT COUNT(*) AS n FROM processed_updates_by_bot').get().n;
+  const processed = check.raw.prepare('SELECT COUNT(*) AS n FROM processed_updates_by_bot').get().n;
   assert.equal(processed, 1);
   check.close();
   assert.ok(existsSync(dbFile));

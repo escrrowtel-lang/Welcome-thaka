@@ -45,7 +45,7 @@ export function createAdminGate({ db, api, logger, config, auth, adminState, bot
   const send = (chatId, text, replyMarkup) =>
     api.call('sendMessage', { chat_id: chatId, text, ...(replyMarkup ? { reply_markup: replyMarkup } : {}) });
 
-  const hasPassword = () => Boolean(getSetting(db, PWD_KEY));
+  const hasPassword = async () => Boolean(await getSetting(db, PWD_KEY));
 
   function lockMessage(adminId) {
     const left = auth.lockedFor(adminId);
@@ -54,8 +54,8 @@ export function createAdminGate({ db, api, logger, config, auth, adminState, bot
       : null;
   }
 
-  function promptLogin(chatId, adminId) {
-    if (!hasPassword()) {
+  async function promptLogin(chatId, adminId) {
+    if (!(await hasPassword())) {
       adminState.set(adminId, { kind: 'set_password' });
       return send(chatId,
         `Admin password abhi set nahin hai. Ek naya password bhejiye (kam se kam ${MIN_PASSWORD} characters).\n\nSecurity: password ka message chat mein reh jata hai. Set hone ke baad us message ko Telegram se delete kar dijiye.`,
@@ -71,7 +71,7 @@ export function createAdminGate({ db, api, logger, config, auth, adminState, bot
   }
 
   async function showBots(chatId) {
-    const bots = listHelperBots(db);
+    const bots = await listHelperBots(db);
     const lines = [
       `Helper bots (${bots.length} of ${MAX_HELPER_BOTS})`,
       '',
@@ -88,7 +88,7 @@ export function createAdminGate({ db, api, logger, config, auth, adminState, bot
   }
 
   async function showAdmins(chatId) {
-    const ids = listExtraAdmins(db);
+    const ids = await listExtraAdmins(db);
     const lines = [
       'Admins',
       '',
@@ -109,7 +109,7 @@ export function createAdminGate({ db, api, logger, config, auth, adminState, bot
         const wait = lockMessage(adminId);
         if (wait) return send(chatId, wait, kb.cancel());
         if (text.length > MAX_PASSWORD) return send(chatId, 'Wrong password.', kb.cancel());
-        const ok = await verifyPassword(text, getSetting(db, PWD_KEY));
+        const ok = await verifyPassword(text, await getSetting(db, PWD_KEY));
         if (!ok) {
           auth.recordFailure(adminId);
           logger.warn('admin password rejected');
@@ -123,7 +123,7 @@ export function createAdminGate({ db, api, logger, config, auth, adminState, bot
       if (text.length < MIN_PASSWORD || text.length > MAX_PASSWORD) {
         return send(chatId, `Password ${MIN_PASSWORD} se ${MAX_PASSWORD} characters ke beech hona chahiye.`, kb.cancel());
       }
-      setSetting(db, PWD_KEY, await hashPassword(text));
+      await setSetting(db, PWD_KEY, await hashPassword(text));
       adminState.clear(adminId);
       logger.info('admin password set');
       await send(chatId, 'Password save ho gaya. Ye message Telegram se delete kar dijiye.');
@@ -132,7 +132,7 @@ export function createAdminGate({ db, api, logger, config, auth, adminState, bot
 
     if (state.kind === 'admin_add') {
       try {
-        const id = addExtraAdmin(db, { ownerId: config.adminId, userId: text });
+        const id = await addExtraAdmin(db, { ownerId: config.adminId, userId: text });
         adminState.clear(adminId);
         logger.info('admin added', { by: 'owner' });
         await send(chatId, `Admin add ho gaya (ID ${id}). Unhe panel use karne ke liye pehle is bot ko ek baar /start karna hoga, aur panel ka password unhe bhi chahiye hoga.`);
@@ -223,7 +223,7 @@ export function createAdminGate({ db, api, logger, config, auth, adminState, bot
         }
         if (data.startsWith('adm:rm:')) {
           const id = data.slice('adm:rm:'.length);
-          const removed = removeExtraAdmin(db, id);
+          const removed = await removeExtraAdmin(db, id);
           logger.info('admin removed', { removed });
           await send(chatId, removed ? `Admin ${id} remove ho gaya.` : 'Ye admin pehle se nahin hai.');
           return showAdmins(chatId);

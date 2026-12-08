@@ -53,9 +53,9 @@ export function createAdminHandlers({ db, api, logger, config, runner, adminStat
   const showMenu = (chatId) => send(chatId, texts.mainMenu(runner.isRunning()), keyboards.mainMenu());
 
   async function showDestination(chatId, id) {
-    const dest = getActiveById(db, id);
+    const dest = await getActiveById(db, id);
     if (!dest) return send(chatId, 'That destination no longer exists.', keyboards.backToMenu());
-    const stats = buildDestinationStats(db, dest.id, now());
+    const stats = await buildDestinationStats(db, dest.id, now());
     return send(chatId, texts.destinationDetail(dest, stats), keyboards.destinationDetail(dest));
   }
 
@@ -95,7 +95,7 @@ export function createAdminHandlers({ db, api, logger, config, runner, adminStat
     }
 
     try {
-      const dest = createDestination(db, {
+      const dest = await createDestination(db, {
         chatId: String(chat.id),
         title: String(chat.title || 'Untitled chat').slice(0, 120),
         username: chat.username ?? null,
@@ -124,19 +124,19 @@ export function createAdminHandlers({ db, api, logger, config, runner, adminStat
 
     if (state.kind === 'start_msg') {
       if (text === '-') {
-        resetStartMessage(db);
+        await resetStartMessage(db);
         adminState.clear(adminId);
         return send(chatId, 'Start message reset to the default.', keyboards.backToMenu());
       }
       const value = validateText(text, LIMITS.WELCOME_TEXT, 'Start message');
-      setStartMessage(db, value);
+      await setStartMessage(db, value);
       adminState.clear(adminId);
       logger.info('start message updated');
       await send(chatId, 'Start message saved. This is what users will see:');
-      return send(chatId, renderStartMessage(db, msg.from), keyboards.backToMenu());
+      return send(chatId, await renderStartMessage(db, msg.from), keyboards.backToMenu());
     }
 
-    const dest = getActiveById(db, state.destId ?? -1);
+    const dest = await getActiveById(db, state.destId ?? -1);
     if (state.kind !== 'broadcast' && !dest) {
       adminState.clear(adminId);
       return showMenu(chatId);
@@ -144,7 +144,7 @@ export function createAdminHandlers({ db, api, logger, config, runner, adminStat
 
     if (state.kind === 'dest_text') {
       const value = text === '-' ? null : validateText(text, LIMITS.WELCOME_TEXT, 'Welcome text');
-      updateDestination(db, dest.id, { welcome_text: value }, now());
+      await updateDestination(db, dest.id, { welcome_text: value }, now());
       adminState.clear(adminId);
       await send(chatId, value ? 'Welcome text saved.' : 'Welcome text reset to the default.');
       return showDestination(chatId, dest.id);
@@ -169,7 +169,7 @@ export function createAdminHandlers({ db, api, logger, config, runner, adminStat
     if (state.kind === 'dest_link') {
       // Line 1 sets link button 1, line 2 sets link button 2. "-" clears everything.
       if (text === '-') {
-        updateDestination(db, dest.id, {
+        await updateDestination(db, dest.id, {
           extra_url: null, button_label: null, button2_url: null, button2_label: null,
         }, now());
       } else {
@@ -190,7 +190,7 @@ export function createAdminHandlers({ db, api, logger, config, runner, adminStat
           fields.button2_url = parsed2.url;
           fields.button2_label = parsed2.label;
         }
-        updateDestination(db, dest.id, fields, now());
+        await updateDestination(db, dest.id, fields, now());
       }
       adminState.clear(adminId);
       await send(chatId, 'Link buttons saved.');
@@ -201,7 +201,7 @@ export function createAdminHandlers({ db, api, logger, config, runner, adminStat
       let draft;
       if (msg.photo) {
         const caption = String(msg.caption ?? '').trim();
-        draft = createBroadcastDraft(db, {
+        draft = await createBroadcastDraft(db, {
           adminId,
           kind: 'photo',
           text: caption === '' ? null : validateText(caption, LIMITS.BROADCAST_CAPTION, 'Caption'),
@@ -209,7 +209,7 @@ export function createAdminHandlers({ db, api, logger, config, runner, adminStat
           now: now(),
         });
       } else if (text !== '') {
-        draft = createBroadcastDraft(db, {
+        draft = await createBroadcastDraft(db, {
           adminId,
           kind: 'text',
           text: validateText(text, LIMITS.BROADCAST_TEXT, 'Broadcast text'),
@@ -232,20 +232,20 @@ export function createAdminHandlers({ db, api, logger, config, runner, adminStat
     } else {
       await send(chatId, draft.text);
     }
-    return send(chatId, texts.broadcastPreview(draft, countRecipients(db)), keyboards.broadcastPreview(draft.id));
+    return send(chatId, texts.broadcastPreview(draft, await countRecipients(db)), keyboards.broadcastPreview(draft.id));
   }
 
   async function handleBroadcastDecision(adminId, chatId, decision, id) {
-    const draft = getBroadcast(db, id);
+    const draft = await getBroadcast(db, id);
     if (!draft || String(draft.admin_id) !== String(adminId)) {
       return send(chatId, 'That broadcast draft was not found.', keyboards.backToMenu());
     }
     if (decision === 'no') {
-      cancelDraft(db, id, now());
+      await cancelDraft(db, id, now());
       return send(chatId, `Broadcast #${id} cancelled. Nothing was sent.`, keyboards.backToMenu());
     }
     if (decision === 'ok') {
-      const result = runner.start(id);
+      const result = await runner.start(id);
       if (!result.started) {
         return send(chatId,
           result.reason === 'another_broadcast_running'
@@ -262,14 +262,14 @@ export function createAdminHandlers({ db, api, logger, config, runner, adminStat
   }
 
   async function handleDestinationAction(adminId, chatId, id, action) {
-    const dest = getActiveById(db, id);
+    const dest = await getActiveById(db, id);
     if (!dest) return send(chatId, 'That destination no longer exists.', keyboards.backToMenu());
     if (!action) return showDestination(chatId, id);
 
     switch (action) {
       case 'on':
       case 'off':
-        updateDestination(db, id, { enabled: action === 'on' }, now());
+        await updateDestination(db, id, { enabled: action === 'on' }, now());
         logger.info('destination toggled', { destination_id: id, enabled: action === 'on' });
         return showDestination(chatId, id);
       case 'txt':
@@ -279,7 +279,7 @@ export function createAdminHandlers({ db, api, logger, config, runner, adminStat
         adminState.set(adminId, { kind: 'dest_image', destId: id });
         return send(chatId, texts.promptImage(dest), keyboards.cancelInput());
       case 'noimg':
-        clearWelcomeImage({ db, destinationId: id, now: now() });
+        await clearWelcomeImage({ db, destinationId: id, now: now() });
         return showDestination(chatId, id);
       case 'link':
         adminState.set(adminId, { kind: 'dest_link', destId: id });
@@ -298,14 +298,14 @@ export function createAdminHandlers({ db, api, logger, config, runner, adminStat
           keyboards.destinationDetail(dest));
       }
       case 'stats':
-        return send(chatId, texts.destinationStats(dest, buildDestinationStats(db, id, now())),
+        return send(chatId, texts.destinationStats(dest, await buildDestinationStats(db, id, now())),
           keyboards.destinationDetail(dest));
       case 'rm':
         return send(chatId,
           `Remove ${dest.title}? It will stop receiving join requests and its slot frees up. Its statistics are kept.`,
           keyboards.confirmRemove(id));
       case 'rmok':
-        archiveDestination(db, id, now());
+        await archiveDestination(db, id, now());
         logger.info('destination archived', { destination_id: id });
         return send(chatId, `${dest.title} was removed. Its statistics are kept.`, keyboards.backToMenu());
       default:
@@ -330,18 +330,18 @@ export function createAdminHandlers({ db, api, logger, config, runner, adminStat
         adminState.clear(adminId);
         return showMenu(chatId);
       case 'stats':
-        return send(chatId, texts.stats(buildStats(db, now())), keyboards.backToMenu());
+        return send(chatId, texts.stats(await buildStats(db, now())), keyboards.backToMenu());
       case 'hist':
-        return send(chatId, texts.history(recentJoinRequests(db, { limit: 15 })), keyboards.backToMenu());
+        return send(chatId, texts.history(await recentJoinRequests(db, { limit: 15 })), keyboards.backToMenu());
       case 'dests': {
-        const dests = listActive(db);
+        const dests = await listActive(db);
         const body = dests.length
           ? `Destinations (${dests.length} of ${config.maxDestinations}). Tap one to configure it.`
           : 'No destinations yet. Use "Add destination".';
         return send(chatId, body, keyboards.destinationList(dests));
       }
       case 'add':
-        if (countActive(db) >= config.maxDestinations) {
+        if (await countActive(db) >= config.maxDestinations) {
           return send(chatId, `You already have ${config.maxDestinations} destinations. Remove one first.`, keyboards.backToMenu());
         }
         adminState.set(adminId, { kind: 'add' });
@@ -354,15 +354,15 @@ export function createAdminHandlers({ db, api, logger, config, runner, adminStat
         return send(chatId, texts.promptBroadcast(), keyboards.cancelInput());
       case 'start':
         adminState.set(adminId, { kind: 'start_msg' });
-        return send(chatId, texts.promptStart(getStartMessage(db) ?? DEFAULT_START_TEXT), keyboards.cancelInput());
+        return send(chatId, texts.promptStart(await getStartMessage(db) ?? DEFAULT_START_TEXT), keyboards.cancelInput());
       case 'help':
         return send(chatId, texts.help({
           botUsername: botInfo.username,
-          activeDestinations: countActive(db),
+          activeDestinations: await countActive(db),
           maxDestinations: config.maxDestinations,
-          recipients: countRecipients(db),
+          recipients: await countRecipients(db),
           backupConfigured: Boolean(config.backupChannelId),
-          schemaVersion: currentSchemaVersion(db),
+          schemaVersion: await currentSchemaVersion(db),
         }), keyboards.backToMenu());
       default:
         return showMenu(chatId);
@@ -385,7 +385,7 @@ export function createAdminHandlers({ db, api, logger, config, runner, adminStat
 
   return {
     showMenu,
-    isAdmin: (userId) => isAnyAdmin(db, config.adminId, userId),
+    isAdmin: async (userId) => isAnyAdmin(db, config.adminId, userId),
 
     /** Private message from a user who has passed the ADMIN_ID check. */
     async onMessage(msg) {

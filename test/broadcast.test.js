@@ -7,14 +7,14 @@ import { upsertBotUser } from '../src/db/repositories/users.js';
 
 const noSleep = async () => {};
 
-function seedUsers(db, ids) {
-  for (const id of ids) upsertBotUser(db, { userId: id, username: `u${id}`, now: NOW });
+async function seedUsers(db, ids) {
+  for (const id of ids) await upsertBotUser(db, { userId: id, username: `u${id}`, now: NOW });
 }
 
 test('only users who messaged the bot are recipients; counts are real', async () => {
-  const db = memoryDb();
-  seedUsers(db, [1, 2, 3]);
-  const draft = createBroadcastDraft(db, { adminId: 9, kind: 'text', text: 'Hello', now: NOW });
+  const db = await memoryDb();
+  await seedUsers(db, [1, 2, 3]);
+  const draft = await createBroadcastDraft(db, { adminId: 9, kind: 'text', text: 'Hello', now: NOW });
   const api = fakeApi({
     sendMessage: (p) => {
       if (String(p.chat_id) === '2') throw apiError('sendMessage', 403, 'Forbidden: bot was blocked by the user');
@@ -22,26 +22,26 @@ test('only users who messaged the bot are recipients; counts are real', async ()
     },
   });
   const runner = new BroadcastRunner({ db, api, logger: silentLogger, perSecond: 30, sleep: noSleep, now: () => NOW });
-  const started = runner.start(draft.id);
+  const started = await runner.start(draft.id);
   assert.equal(started.started, true);
   assert.equal(started.total, 3);
   const result = await started.promise;
   assert.equal(result.sent, 2);
   assert.equal(result.failed, 1);
-  assert.equal(getBroadcast(db, draft.id).status, 'completed');
-  assert.equal(getBroadcast(db, draft.id).sent, 2);
+  assert.equal((await getBroadcast(db, draft.id)).status, 'completed');
+  assert.equal((await getBroadcast(db, draft.id)).sent, 2);
   // The blocked user is marked and excluded from future broadcasts.
-  assert.equal(db.prepare("SELECT blocked_at IS NOT NULL AS b FROM bot_users WHERE user_id = '2'").get().b, 1);
+  assert.equal(db.raw.prepare("SELECT blocked_at IS NOT NULL AS b FROM bot_users WHERE user_id = '2'").get().b, 1);
 });
 
 test('a duplicate confirm cannot start the same broadcast twice', async () => {
-  const db = memoryDb();
-  seedUsers(db, [1]);
-  const draft = createBroadcastDraft(db, { adminId: 9, kind: 'text', text: 'Hi', now: NOW });
+  const db = await memoryDb();
+  await seedUsers(db, [1]);
+  const draft = await createBroadcastDraft(db, { adminId: 9, kind: 'text', text: 'Hi', now: NOW });
   const api = fakeApi();
   const runner = new BroadcastRunner({ db, api, logger: silentLogger, perSecond: 30, sleep: noSleep, now: () => NOW });
-  const first = runner.start(draft.id);
-  const second = runner.start(draft.id);
+  const first = await runner.start(draft.id);
+  const second = await runner.start(draft.id);
   assert.equal(first.started, true);
   assert.equal(second.started, false);
   await first.promise;
@@ -49,9 +49,9 @@ test('a duplicate confirm cannot start the same broadcast twice', async () => {
 });
 
 test('rate limits are retried once after the requested wait', async () => {
-  const db = memoryDb();
-  seedUsers(db, [1]);
-  const draft = createBroadcastDraft(db, { adminId: 9, kind: 'text', text: 'Hi', now: NOW });
+  const db = await memoryDb();
+  await seedUsers(db, [1]);
+  const draft = await createBroadcastDraft(db, { adminId: 9, kind: 'text', text: 'Hi', now: NOW });
   let attempts = 0;
   const waits = [];
   const api = fakeApi({
@@ -65,25 +65,25 @@ test('rate limits are retried once after the requested wait', async () => {
     db, api, logger: silentLogger, perSecond: 30, now: () => NOW,
     sleep: async (ms) => { waits.push(ms); },
   });
-  const result = await runner.start(draft.id).promise;
+  const result = await (await runner.start(draft.id)).promise;
   assert.equal(result.sent, 1);
   assert.ok(waits.includes(2500), `expected a 2.5 s wait after 429, got ${waits}`);
 });
 
-test('a broadcast is only sent to the admin-visible draft and cancel stops it', () => {
-  const db = memoryDb();
-  const draft = createBroadcastDraft(db, { adminId: 9, kind: 'text', text: 'Hi', now: NOW });
-  assert.equal(cancelDraft(db, draft.id, NOW), true);
-  assert.equal(cancelDraft(db, draft.id, NOW), false, 'already cancelled');
+test('a broadcast is only sent to the admin-visible draft and cancel stops it', async () => {
+  const db = await memoryDb();
+  const draft = await createBroadcastDraft(db, { adminId: 9, kind: 'text', text: 'Hi', now: NOW });
+  assert.equal(await cancelDraft(db, draft.id, NOW), true);
+  assert.equal(await cancelDraft(db, draft.id, NOW), false, 'already cancelled');
   const runner = new BroadcastRunner({ db, api: fakeApi(), logger: silentLogger, perSecond: 30, sleep: noSleep, now: () => NOW });
-  assert.equal(runner.start(draft.id).started, false, 'cancelled drafts cannot start');
-  assert.equal(getBroadcast(db, draft.id).status, 'cancelled');
+  assert.equal((await runner.start(draft.id)).started, false, 'cancelled drafts cannot start');
+  assert.equal((await getBroadcast(db, draft.id)).status, 'cancelled');
 });
 
-test('a broadcast left sending by a restart is marked interrupted', () => {
-  const db = memoryDb();
-  const draft = createBroadcastDraft(db, { adminId: 9, kind: 'text', text: 'Hi', now: NOW });
-  db.prepare("UPDATE broadcasts SET status = 'sending' WHERE id = ?").run(draft.id);
-  assert.equal(markInterruptedBroadcasts(db, NOW), 1);
-  assert.equal(getBroadcast(db, draft.id).status, 'interrupted');
+test('a broadcast left sending by a restart is marked interrupted', async () => {
+  const db = await memoryDb();
+  const draft = await createBroadcastDraft(db, { adminId: 9, kind: 'text', text: 'Hi', now: NOW });
+  db.raw.prepare("UPDATE broadcasts SET status = 'sending' WHERE id = ?").run(draft.id);
+  assert.equal(await markInterruptedBroadcasts(db, NOW), 1);
+  assert.equal((await getBroadcast(db, draft.id)).status, 'interrupted');
 });

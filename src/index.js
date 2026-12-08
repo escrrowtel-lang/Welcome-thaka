@@ -2,7 +2,8 @@
 import './bootstrap.js';
 import { loadConfig, ConfigError } from './config.js';
 import { createLogger, redact } from './logger.js';
-import { openDatabase, migrate, pendingMigrations } from './db/database.js';
+import { openDb } from './db/client.js';
+import { migrate, pendingMigrations } from './db/database.js';
 import { markInterruptedBroadcasts } from './db/repositories/broadcasts.js';
 import { getSetting, setSetting } from './db/repositories/settings.js';
 import { TelegramClient } from './telegram/client.js';
@@ -27,15 +28,18 @@ async function main() {
   }
 
   const logger = createLogger(config.logLevel);
-  logger.info('starting', { node: process.version, database: config.databasePath });
+  logger.info('starting', {
+    node: process.version,
+    database: config.databaseUrl ? 'postgres (Supabase)' : config.databasePath,
+  });
 
-  const db = openDatabase(config.databasePath);
-  const pending = pendingMigrations(db);
+  const db = await openDb({ databaseUrl: config.databaseUrl, databasePath: config.databasePath });
+  const pending = await pendingMigrations(db);
   if (pending.length > 0) logger.info('applying migrations', { count: pending.length });
-  const migration = migrate(db, { databasePath: config.databasePath });
+  const migration = await migrate(db, { databasePath: config.databasePath });
   if (migration.backupPath) logger.info('database backed up before migration', { backup: migration.backupPath });
 
-  const interrupted = markInterruptedBroadcasts(db);
+  const interrupted = await markInterruptedBroadcasts(db);
   if (interrupted > 0) logger.warn('broadcasts interrupted by a previous restart', { count: interrupted });
 
   const api = new TelegramClient({ token: config.botToken, baseUrl: config.telegramApiBase });
@@ -45,7 +49,7 @@ async function main() {
   } catch (err) {
     const c = classifyError(err);
     logger.error(`Could not reach Telegram with BOT_TOKEN (${c.reason}). Check the token and network.`);
-    db.close();
+    await db.close();
     process.exit(1);
   }
   logger.info('bot identity verified', { username: botInfo.username });
@@ -66,7 +70,7 @@ async function main() {
     config, db, api, logger, botInfo,
     onBotStatus: (s) => logger.warn('helper bot needs a new token', { bot: s.label, status: s.status }),
   });
-  app.botManager.startAll();
+  await app.botManager.startAll();
 
   const health = config.healthPort > 0
     ? createHealthServer({ host: config.healthHost, port: config.healthPort, state, db })
@@ -88,7 +92,7 @@ async function main() {
     api,
     handle: app.handleUpdate,
     onFatal: () => logger.error('primary bot token was rejected by Telegram; check BOT_TOKEN'),
-    getOffset: () => Number(getSetting(db, OFFSET_KEY) ?? 0),
+    getOffset: async () => Number((await getSetting(db, OFFSET_KEY)) ?? 0),
     setOffset: (offset) => setSetting(db, OFFSET_KEY, offset),
     logger,
     signal: controller.signal,
@@ -111,7 +115,7 @@ async function main() {
   logger.info('waiting for an in-flight broadcast to finish before exit');
   if (app.runner.active) await app.runner.active;
   if (health) await new Promise((resolve) => health.close(resolve));
-  db.close();
+  await db.close();
   logger.info('stopped');
 }
 

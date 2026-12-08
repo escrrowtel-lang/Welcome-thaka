@@ -5,10 +5,10 @@ import { statsWindows } from '../time.js';
 import { countRequests } from '../db/repositories/joinRequests.js';
 import { listActive } from '../db/repositories/destinations.js';
 
-function summarise(db, windows, destinationId) {
+async function summarise(db, windows, destinationId) {
   const out = {};
   for (const [name, range] of Object.entries(windows)) {
-    out[name] = countRequests(db, { ...range, destinationId });
+    out[name] = await countRequests(db, { ...range, destinationId });
   }
   return out;
 }
@@ -19,19 +19,23 @@ function summarise(db, windows, destinationId) {
  *   destinations: Array<{id: number, title: string, enabled: boolean, stats: object}>
  * }}
  */
-export function buildStats(db, nowMs = Date.now()) {
+export async function buildStats(db, nowMs = Date.now()) {
   const windows = statsWindows(nowMs);
-  return {
-    overall: summarise(db, windows, null),
-    destinations: listActive(db).map((d) => ({
+  const destinations = [];
+  for (const d of await listActive(db)) {
+    destinations.push({
       id: d.id,
       title: d.title,
       enabled: d.enabled === 1,
-      stats: summarise(db, windows, d.id),
-    })),
+      stats: await summarise(db, windows, d.id),
+    });
+  }
+  return {
+    overall: await summarise(db, windows, null),
+    destinations,
   };
 }
 
-export function buildDestinationStats(db, destinationId, nowMs = Date.now()) {
+export async function buildDestinationStats(db, destinationId, nowMs = Date.now()) {
   return summarise(db, statsWindows(nowMs), destinationId);
 }

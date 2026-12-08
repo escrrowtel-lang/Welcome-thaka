@@ -43,19 +43,19 @@ export function createBotManager({ db, config, logger, now = Date.now, baseUrl, 
       await runPolling({
         api,
         allowedUpdates: HELPER_ALLOWED_UPDATES,
-        getOffset: () => Number(getSetting(db, offsetKey(key)) ?? 0),
+        getOffset: async () => Number((await getSetting(db, offsetKey(key))) ?? 0),
         setOffset: (o) => setSetting(db, offsetKey(key), o),
         logger,
         signal: controller.signal,
         handle: async (update) => {
-          if (hasProcessedUpdate(db, key, update.update_id)) return;
+          if (await hasProcessedUpdate(db, key, update.update_id)) return;
           if (update.chat_join_request) {
             await handleJoinRequest({ db, api, logger, botKey: key, now: now() }, update.chat_join_request);
           }
-          markUpdateProcessed(db, key, update.update_id, now());
+          await markUpdateProcessed(db, key, update.update_id, now());
         },
-        onFatal: () => {
-          setBotStatus(db, bot.id, 'invalid', now());
+        onFatal: async () => {
+          await setBotStatus(db, bot.id, 'invalid', now());
           running.delete(key);
           onStatusChange({ id: bot.id, label: bot.label, status: 'invalid' });
         },
@@ -78,14 +78,14 @@ export function createBotManager({ db, config, logger, now = Date.now, baseUrl, 
   /** Validates a token with Telegram and stores it encrypted. Starts polling right away. */
   async function addBot({ token, label }) {
     if (!config.secretKey) throw new Error('BOT_SECRET_KEY is not set on the server, so tokens cannot be stored.');
-    if (countHelperBots(db) >= MAX_HELPER_BOTS) throw new BotLimitError();
+    if ((await countHelperBots(db)) >= MAX_HELPER_BOTS) throw new BotLimitError();
 
     const probe = clientFor(token);
     const me = await probe.call('getMe'); // throws TelegramApiError for a bad token
     const telegramId = String(me.id);
-    if (telegramId === String(primaryTelegramId) || findByTelegramId(db, telegramId)) throw new DuplicateBotError();
+    if (telegramId === String(primaryTelegramId) || (await findByTelegramId(db, telegramId))) throw new DuplicateBotError();
 
-    const id = insertBot(db, {
+    const id = await insertBot(db, {
       label: label.slice(0, 40),
       tokenEnc: encryptSecret(tokenKey, token),
       tokenHint: tokenHint(token),
@@ -99,28 +99,28 @@ export function createBotManager({ db, config, logger, now = Date.now, baseUrl, 
   }
 
   async function removeHelperBot(id) {
-    const row = db.prepare('SELECT id, label FROM bots WHERE id = ?').get(id);
+    const row = await db.get('SELECT id, label FROM bots WHERE id = ?', [id]);
     if (!row) return false;
     await stopPolling(row);
-    removeBot(db, id, now());
+    await removeBot(db, id, now());
     logger.info('helper bot removed', { bot: row.label });
     return true;
   }
 
   return {
     /** Starts polling for every stored, active helper bot. */
-    startAll() {
+    async startAll() {
+      const runnable = await listRunnableBots(db);
       if (!config.secretKey) {
-        const count = listRunnableBots(db).length;
-        if (count > 0) logger.error('helper bots exist but BOT_SECRET_KEY is missing; they will not run', { count });
+        if (runnable.length > 0) logger.error('helper bots exist but BOT_SECRET_KEY is missing; they will not run', { count: runnable.length });
         return;
       }
-      for (const bot of listRunnableBots(db)) {
+      for (const bot of runnable) {
         try {
           const token = decryptSecret(tokenKey, bot.token_enc);
           startPolling({ id: bot.id, label: bot.label }, token);
         } catch {
-          setBotStatus(db, bot.id, 'invalid', now());
+          await setBotStatus(db, bot.id, 'invalid', now());
           logger.error('could not decrypt a helper bot token; check BOT_SECRET_KEY', { bot: bot.label });
         }
       }

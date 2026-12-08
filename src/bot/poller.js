@@ -15,8 +15,8 @@ const sleepMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  * @param {object} deps
  * @param {{call: Function}} deps.api
  * @param {(update: object) => Promise<unknown>} deps.handle
- * @param {() => number} deps.getOffset
- * @param {(offset: number) => void} deps.setOffset
+ * @param {() => Promise<number>} deps.getOffset
+ * @param {(offset: number) => Promise<void>} deps.setOffset
  * @param {object} deps.logger
  * @param {AbortSignal} deps.signal
  * @param {(state: {ok: boolean, reason?: string}) => void} [deps.onPoll]
@@ -29,7 +29,7 @@ export async function runPolling({ api, handle, getOffset, setOffset, logger, si
     try {
       updates = await api.call(
         'getUpdates',
-        { offset: getOffset(), timeout: 50, allowed_updates: allowedUpdates },
+        { offset: await getOffset(), timeout: 50, allowed_updates: allowedUpdates },
         { timeoutMs: 75000, signal },
       );
       backoff = 1000;
@@ -61,7 +61,7 @@ export async function runPolling({ api, handle, getOffset, setOffset, logger, si
         // A failing update must not block the queue. Log it and move on.
         logger.error('update handling failed', { update_id: update.update_id, error: err });
       }
-      setOffset(update.update_id + 1);
+      await setOffset(update.update_id + 1);
     }
   }
 }

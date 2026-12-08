@@ -19,14 +19,14 @@ function walk(dir, out = []) {
   return out;
 }
 
-test('source never calls approveChatJoinRequest or declineChatJoinRequest', () => {
+test('source never calls approveChatJoinRequest or declineChatJoinRequest', async () => {
   for (const file of walk(path.join(root, 'src'))) {
     const text = readFileSync(file, 'utf8');
     assert.ok(!/approveChatJoinRequest|declineChatJoinRequest/.test(text), `forbidden call found in ${file}`);
   }
 });
 
-test('no bot token or credential is hard-coded in committed files', () => {
+test('no bot token or credential is hard-coded in committed files', async () => {
   const files = [...walk(path.join(root, 'src')), path.join(root, '.env.example'), path.join(root, 'README.md')];
   for (const file of files) {
     const text = readFileSync(file, 'utf8');
@@ -36,7 +36,7 @@ test('no bot token or credential is hard-coded in committed files', () => {
 });
 
 test('health endpoint reports status without secrets or user data', async () => {
-  const db = memoryDb();
+  const db = await memoryDb();
   const state = { polling: 'ok', lastPollOkAt: Date.now(), lastPollError: null, broadcastRunning: () => false };
   const server = createHealthServer({ host: '127.0.0.1', port: 0, state, db });
   await new Promise((resolve) => server.once('listening', resolve));
@@ -54,7 +54,7 @@ test('health endpoint reports status without secrets or user data', async () => 
   }
 });
 
-test('configuration template exists and contains no real values', () => {
+test('configuration template exists and contains no real values', async () => {
   const env = readFileSync(path.join(root, '.env.example'), 'utf8');
   for (const key of ['BOT_TOKEN=', 'ADMIN_ID=', 'BACKUP_CHANNEL_ID=', 'DATABASE_PATH=', 'HEALTH_PORT=']) {
     assert.ok(env.includes(key), `missing ${key}`);

@@ -20,15 +20,16 @@ export function createRouter({ db, api, logger, admin, now = Date.now }) {
       const msg = update.message;
       if (msg.chat?.type !== 'private' || !msg.from) return { outcome: 'ignored', reason: 'not_private' };
 
-      if (admin.isAdmin(msg.from.id)) {
+      if (await admin.isAdmin(msg.from.id)) {
         // The administrator is not a broadcast recipient.
         await admin.onMessage(msg);
         return { outcome: 'admin_message' };
       }
 
-      upsertBotUser(db, { userId: msg.from.id, username: msg.from.username ?? null, now: now() });
+      await upsertBotUser(db, { userId: msg.from.id, username: msg.from.username ?? null, now: now() });
       if ((msg.text ?? '').trim().startsWith('/start')) {
-        await api.call('sendMessage', { chat_id: msg.chat.id, text: renderStartMessage(db, msg.from) }).catch((err) => {
+        const text = await renderStartMessage(db, msg.from);
+        await api.call('sendMessage', { chat_id: msg.chat.id, text }).catch((err) => {
           logger.warn('could not reply to /start', { error: err });
         });
       }
@@ -37,7 +38,7 @@ export function createRouter({ db, api, logger, admin, now = Date.now }) {
 
     if (update.callback_query) {
       const query = update.callback_query;
-      if (!admin.isAdmin(query.from?.id)) {
+      if (!(await admin.isAdmin(query.from?.id))) {
         // Acknowledge quietly so the button stops spinning; do nothing else.
         await api.call('answerCallbackQuery', { callback_query_id: query.id }).catch(() => {});
         return { outcome: 'ignored', reason: 'not_admin' };

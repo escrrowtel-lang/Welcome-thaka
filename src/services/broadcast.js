@@ -18,7 +18,7 @@ const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 export class BroadcastRunner {
   /**
    * @param {object} deps
-   * @param {import('node:sqlite').DatabaseSync} deps.db
+   * @param {object} deps.db database client (see src/db/client.js)
    * @param {{call: Function}} deps.api
    * @param {object} deps.logger
    * @param {number} deps.perSecond
@@ -44,10 +44,10 @@ export class BroadcastRunner {
    * Starts a draft broadcast in the background. Returns { started, reason }.
    * Duplicate confirmations for the same draft are rejected by the database claim.
    */
-  start(broadcastId) {
+  async start(broadcastId) {
     if (this.active) return { started: false, reason: 'another_broadcast_running' };
-    const total = countRecipients(this.db);
-    if (!claimForSending(this.db, broadcastId, { total, now: this.now() })) {
+    const total = await countRecipients(this.db);
+    if (!(await claimForSending(this.db, broadcastId, { total, now: this.now() }))) {
       return { started: false, reason: 'not_a_draft' };
     }
     this.activeId = broadcastId;
@@ -59,13 +59,13 @@ export class BroadcastRunner {
   }
 
   async execute(broadcastId) {
-    const broadcast = getBroadcast(this.db, broadcastId);
+    const broadcast = await getBroadcast(this.db, broadcastId);
     let sent = 0;
     let failed = 0;
     let afterUserId = '';
     try {
       for (;;) {
-        const batch = recipientBatch(this.db, { afterUserId, limit: BATCH_SIZE });
+        const batch = await recipientBatch(this.db, { afterUserId, limit: BATCH_SIZE });
         if (batch.length === 0) break;
 
         for (const userId of batch) {
@@ -76,14 +76,14 @@ export class BroadcastRunner {
         }
 
         afterUserId = batch[batch.length - 1];
-        updateBroadcastProgress(this.db, broadcastId, { sent, failed });
+        await updateBroadcastProgress(this.db, broadcastId, { sent, failed });
       }
-      finishBroadcast(this.db, broadcastId, { status: 'completed', sent, failed, now: this.now() });
+      await finishBroadcast(this.db, broadcastId, { status: 'completed', sent, failed, now: this.now() });
       this.logger.info('broadcast completed', { broadcast_id: broadcastId, sent, failed });
       return { sent, failed, status: 'completed' };
     } catch (err) {
-      updateBroadcastProgress(this.db, broadcastId, { sent, failed });
-      finishBroadcast(this.db, broadcastId, { status: 'interrupted', sent, failed, now: this.now() });
+      await updateBroadcastProgress(this.db, broadcastId, { sent, failed });
+      await finishBroadcast(this.db, broadcastId, { status: 'interrupted', sent, failed, now: this.now() });
       this.logger.error('broadcast interrupted', { broadcast_id: broadcastId, error: err });
       return { sent, failed, status: 'interrupted' };
     }
@@ -110,7 +110,7 @@ export class BroadcastRunner {
           continue;
         }
         if (c.reason === DELIVERY_REASONS.BLOCKED) {
-          markBlocked(this.db, userId, this.now());
+          await markBlocked(this.db, userId, this.now());
         }
         return false;
       }

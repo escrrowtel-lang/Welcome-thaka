@@ -15,5 +15,7 @@
     "test": "node --test test/*.test.js"
   },
   "license": "UNLICENSED",
-  "dependencies": {}
+  "dependencies": {
+    "pg": "8.13.1"
+  }
 }

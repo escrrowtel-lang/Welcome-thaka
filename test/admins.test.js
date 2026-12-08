@@ -4,34 +4,34 @@ import { memoryDb, testConfig, fakeApi, silentLogger, ADMIN_ID, NOW } from './he
 import { addExtraAdmin, removeExtraAdmin, listExtraAdmins, isAnyAdmin, AdminError, MAX_EXTRA_ADMINS } from '../src/services/admins.js';
 import { createApp } from '../src/app.js';
 
-test('owner can add an extra admin; owner and duplicates are refused', () => {
-  const db = memoryDb();
-  addExtraAdmin(db, { ownerId: ADMIN_ID, userId: '777001' });
-  assert.deepEqual(listExtraAdmins(db), ['777001']);
-  assert.throws(() => addExtraAdmin(db, { ownerId: ADMIN_ID, userId: ADMIN_ID }), AdminError);
-  assert.throws(() => addExtraAdmin(db, { ownerId: ADMIN_ID, userId: '777001' }), /pehle se/);
-  assert.throws(() => addExtraAdmin(db, { ownerId: ADMIN_ID, userId: '@someone' }), AdminError);
+test('owner can add an extra admin; owner and duplicates are refused', async () => {
+  const db = await memoryDb();
+  await addExtraAdmin(db, { ownerId: ADMIN_ID, userId: '777001' });
+  assert.deepEqual(await listExtraAdmins(db), ['777001']);
+  await assert.rejects(() => addExtraAdmin(db, { ownerId: ADMIN_ID, userId: ADMIN_ID }), AdminError);
+  await assert.rejects(() => addExtraAdmin(db, { ownerId: ADMIN_ID, userId: '777001' }), /pehle se/);
+  await assert.rejects(() => addExtraAdmin(db, { ownerId: ADMIN_ID, userId: '@someone' }), AdminError);
 });
 
-test('extra admin limit is enforced', () => {
-  const db = memoryDb();
-  for (let i = 1; i <= MAX_EXTRA_ADMINS; i += 1) addExtraAdmin(db, { ownerId: ADMIN_ID, userId: String(800000 + i) });
-  assert.throws(() => addExtraAdmin(db, { ownerId: ADMIN_ID, userId: '999999' }), /Maximum/);
+test('extra admin limit is enforced', async () => {
+  const db = await memoryDb();
+  for (let i = 1; i <= MAX_EXTRA_ADMINS; i += 1) await addExtraAdmin(db, { ownerId: ADMIN_ID, userId: String(800000 + i) });
+  await assert.rejects(() => addExtraAdmin(db, { ownerId: ADMIN_ID, userId: '999999' }), /Maximum/);
 });
 
-test('removing an admin revokes their access', () => {
-  const db = memoryDb();
-  addExtraAdmin(db, { ownerId: ADMIN_ID, userId: '777002' });
-  assert.equal(isAnyAdmin(db, ADMIN_ID, '777002'), true);
-  assert.equal(removeExtraAdmin(db, '777002'), true);
-  assert.equal(isAnyAdmin(db, ADMIN_ID, '777002'), false);
-  assert.equal(removeExtraAdmin(db, '777002'), false);
+test('removing an admin revokes their access', async () => {
+  const db = await memoryDb();
+  await addExtraAdmin(db, { ownerId: ADMIN_ID, userId: '777002' });
+  assert.equal(await isAnyAdmin(db, ADMIN_ID, '777002'), true);
+  assert.equal(await removeExtraAdmin(db, '777002'), true);
+  assert.equal(await isAnyAdmin(db, ADMIN_ID, '777002'), false);
+  assert.equal(await removeExtraAdmin(db, '777002'), false);
 });
 
-test('owner is always admin; strangers are not', () => {
-  const db = memoryDb();
-  assert.equal(isAnyAdmin(db, ADMIN_ID, ADMIN_ID), true);
-  assert.equal(isAnyAdmin(db, ADMIN_ID, '5555'), false);
+test('owner is always admin; strangers are not', async () => {
+  const db = await memoryDb();
+  assert.equal(await isAnyAdmin(db, ADMIN_ID, ADMIN_ID), true);
+  assert.equal(await isAnyAdmin(db, ADMIN_ID, '5555'), false);
 });
 
 const adminUpdate = (fromId, text) => ({
@@ -44,9 +44,9 @@ const cbUpdate = (fromId, data) => ({
 });
 const texts = (api) => api.calls.filter((c) => c.method === 'sendMessage').map((c) => c.params.text ?? '');
 
-function build() {
+async function build() {
   const { memoryDb: mk } = { memoryDb };
-  const db = mk();
+  const db = await mk();
   const api = fakeApi();
   const app = createApp({ config: testConfig(), db, api, logger: silentLogger, botInfo: { id: 1, username: 'p' }, now: () => NOW, sleep: async () => {} });
   app.auth.unlock(ADMIN_ID);
@@ -56,8 +56,8 @@ function build() {
 
 
 test('extra admin can open the panel; only the owner gets the Admins screen', async () => {
-  const { db, api, app } = build();
-  addExtraAdmin(db, { ownerId: ADMIN_ID, userId: '777003' });
+  const { db, api, app } = await build();
+  await addExtraAdmin(db, { ownerId: ADMIN_ID, userId: '777003' });
   await app.handleUpdate(adminUpdate(777003, '/admin'));
   assert.ok(texts(api).some((t) => t.includes('Admin panel')), 'extra admin sees the panel');
 
@@ -72,7 +72,7 @@ test('extra admin can open the panel; only the owner gets the Admins screen', as
 });
 
 test('a stranger is not an admin at all', async () => {
-  const { db, api, app } = build();
+  const { db, api, app } = await build();
   await app.handleUpdate(cbUpdate(5555, 'admins'));
   assert.ok(!texts(api).some((t) => t.includes('Admin') || t.includes('Sirf owner')));
 });

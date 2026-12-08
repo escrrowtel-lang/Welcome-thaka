@@ -17,8 +17,8 @@ const adminBtn = (data) => ({
 const sentTexts = (api) => api.calls.filter((c) => c.method === 'sendMessage').map((c) => c.params.text ?? '');
 const lastText = (api) => sentTexts(api).at(-1) ?? '';
 
-function build() {
-  const db = memoryDb();
+async function build() {
+  const db = await memoryDb();
   const api = fakeApi();
   const app = createApp({
     config: testConfig(), db, api, logger: silentLogger, botInfo: { id: 1, username: 'prime' },
@@ -28,7 +28,7 @@ function build() {
 }
 
 test('first use asks to set a password, and the panel stays locked until it is set', async () => {
-  const { db, api, app } = build();
+  const { db, api, app } = await build();
   await app.handleUpdate(adminMsg('/admin'));
   assert.match(lastText(api), /password abhi set nahin hai/);
   assert.ok(!sentTexts(api).some((t) => t.includes('Admin panel')), 'menu not shown before password');
@@ -36,13 +36,13 @@ test('first use asks to set a password, and the panel stays locked until it is s
   assert.match(lastText(api), /8/, 'too-short passwords are refused');
   await app.handleUpdate(adminMsg('a-strong-passphrase'));
   assert.ok(sentTexts(api).some((t) => /Password save ho gaya/.test(t)), 'save confirmation sent');
-  const stored = db.prepare("SELECT value FROM settings WHERE key = 'admin_password_hash'").get().value;
+  const stored = db.raw.prepare("SELECT value FROM settings WHERE key = 'admin_password_hash'").get().value;
   assert.ok(stored.startsWith('scrypt$'));
   assert.ok(!stored.includes('strong-passphrase'), 'password never stored in plain text');
 });
 
 test('after lock, a wrong password is refused and the right one unlocks the panel', async () => {
-  const { api, app } = build();
+  const { api, app } = await build();
   await app.handleUpdate(adminMsg('/admin'));
   await app.handleUpdate(adminMsg('a-strong-passphrase'));
   await app.handleUpdate(adminBtn('lock'));
@@ -60,7 +60,7 @@ test('after lock, a wrong password is refused and the right one unlocks the pane
 });
 
 test('five wrong passwords lock the prompt for 15 minutes', async () => {
-  const { api, app } = build();
+  const { api, app } = await build();
   await app.handleUpdate(adminMsg('/admin'));
   await app.handleUpdate(adminMsg('a-strong-passphrase'));
   await app.handleUpdate(adminBtn('lock'));
@@ -72,7 +72,7 @@ test('five wrong passwords lock the prompt for 15 minutes', async () => {
 });
 
 test('helper bots screen lists bots after unlock and refuses token entry without BOT_SECRET_KEY', async () => {
-  const { api, app } = build();
+  const { api, app } = await build();
   await app.handleUpdate(adminMsg('/admin'));
   await app.handleUpdate(adminMsg('a-strong-passphrase'));
   await app.handleUpdate(adminBtn('bots'));
@@ -83,7 +83,7 @@ test('helper bots screen lists bots after unlock and refuses token entry without
 });
 
 test('a non-admin cannot reach the password prompt or helper bots screen', async () => {
-  const { api, app } = build();
+  const { api, app } = await build();
   await app.handleUpdate({
     update_id: ++updateId,
     callback_query: { id: 'z', from: { id: 5555, is_bot: false, first_name: 'X' }, message: { message_id: 1, date: 1, chat: { id: 5555, type: 'private' } }, data: 'bots' },

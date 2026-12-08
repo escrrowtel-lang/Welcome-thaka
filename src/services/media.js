@@ -54,7 +54,7 @@ export async function storeWelcomeMedia({ db, api, logger, config, destinationId
     }
   }
 
-  const destination = updateDestination(db, destinationId, {
+  const destination = await updateDestination(db, destinationId, {
     welcome_media_type: media.type,
     welcome_image_file_id: photoFileId,
     welcome_image_backup_chat_id: backupChatId,
@@ -70,7 +70,7 @@ export function storeWelcomeImage(args) {
 }
 
 /** Clears the image reference. The backup copy, if any, is left in place. */
-export function clearWelcomeImage({ db, destinationId, now = Date.now() }) {
+export async function clearWelcomeImage({ db, destinationId, now = Date.now() }) {
   return updateDestination(db, destinationId, {
     welcome_media_type: 'photo',
     welcome_image_file_id: null,
