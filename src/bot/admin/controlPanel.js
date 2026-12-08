@@ -195,7 +195,7 @@ export function createControlHandlers({ db, api, logger, config, botManager, adm
         return showMenu(chatId);
       } catch (err) {
         logger.error('control panel action failed', { error: err, reason: classifyError(err).reason });
-        return send(chatId, 'Kuch galat ho gaya. Logs check kijiye. Kuch aur change nahin hua.', kb.back());
+        return send(chatId, 'Telegram ko jawab bhejte waqt kuch galat hua. Ho sakta hai action pehle hi save ho gaya ho. Boards overview dekh kar confirm kijiye.', kb.back());
       }
     },
 
@@ -251,7 +251,7 @@ export function createControlHandlers({ db, api, logger, config, botManager, adm
         return showMenu(chatId);
       } catch (err) {
         logger.error('control panel action failed', { error: err, reason: classifyError(err).reason });
-        return send(chatId, 'Kuch galat ho gaya. Logs check kijiye. Kuch aur change nahin hua.', kb.back());
+        return send(chatId, 'Telegram ko jawab bhejte waqt kuch galat hua. Ho sakta hai action pehle hi save ho gaya ho. Boards overview dekh kar confirm kijiye.', kb.back());
       }
     },
 
