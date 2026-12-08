@@ -1,10 +1,10 @@
-// Broadcast records. State transitions are conditional UPDATEs so a duplicate
-// "Confirm" callback cannot start the same broadcast twice.
+// Broadcast records, per board. State transitions are conditional UPDATEs so a
+// duplicate "Confirm" cannot start the same broadcast twice.
 
-export async function createBroadcastDraft(db, { adminId, kind, text = null, photoFileId = null, now = Date.now() }) {
+export async function createBroadcastDraft(db, board, { adminId, kind, text = null, photoFileId = null, now = Date.now() }) {
   const row = await db.get(`
-    INSERT INTO broadcasts (admin_id, kind, text, photo_file_id, status, created_at)
-    VALUES (?, ?, ?, ?, 'draft', ?) RETURNING id`, [String(adminId), kind, text, photoFileId, now]);
+    INSERT INTO broadcasts (board_no, admin_id, kind, text, photo_file_id, status, created_at)
+    VALUES (?, ?, ?, ?, ?, 'draft', ?) RETURNING id`, [board, String(adminId), kind, text, photoFileId, now]);
   return getBroadcast(db, Number(row.id));
 }
 
