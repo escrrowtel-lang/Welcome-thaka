@@ -21,7 +21,7 @@ test('fresh database migrates to the latest version and is then a no-op', async 
 test('re-running migrations preserves existing records', async () => {
   const db = await openDb({ databasePath: ':memory:' });
   await migrate(db, { databasePath: null });
-  await createDestination(db, { chatId: '-100111', title: 'Keep me', maxDestinations: 5 });
+  await createDestination(db, 1, { chatId: '-100111', title: 'Keep me', maxDestinations: 5 });
   await migrate(db, { databasePath: null });
   const row = db.raw.prepare('SELECT title FROM destinations').get();
   assert.equal(row.title, 'Keep me');
@@ -63,12 +63,15 @@ test('a v1 database upgrades to v2 keeping old processed updates and join reques
   db.raw.prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (1, ?, 1)').run(v1[0].name);
   db.exec('COMMIT');
   db.raw.prepare('INSERT INTO processed_updates (update_id, processed_at) VALUES (77, 1)').run();
-  const d = await createDestination(db, { chatId: '-100900', title: 'Legacy', maxDestinations: 5 });
+  // Written with the v1 columns only (v1 had no board_no).
+  db.raw.prepare(`INSERT INTO destinations (chat_id, title, enabled, archived, created_at, updated_at)
+              VALUES ('-100900', 'Legacy', 1, 0, 1, 1)`).run();
+  const d = { id: db.raw.prepare("SELECT id FROM destinations WHERE chat_id = '-100900'").get().id };
   db.raw.prepare(`INSERT INTO join_requests (destination_id, user_id, requested_at, dm_status, created_at)
               VALUES (?, '42', 1000, 'sent', 1)`).run(d.id);
 
   const result = await migrate(db, { databasePath: file, now: 5 });
-  assert.deepEqual(result.applied, [2, 3]);
+  assert.deepEqual(result.applied, [2, 3, 4, 5, 6]);
   assert.ok(result.backupPath && existsSync(result.backupPath), 'backup written before upgrade');
 
   const processed = db.raw.prepare("SELECT bot_key, update_id FROM processed_updates_by_bot").all();

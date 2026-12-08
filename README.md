@@ -253,3 +253,14 @@ Read these before relying on the bot in production.
 6. Check `/admin` → Statistics, and confirm counts match.
 7. Start a test broadcast to yourself after messaging the bot from a second test account. Confirm the preview, the confirm step, and the final counts.
 8. Restart the service (`sudo systemctl restart welcome-thaka`) and confirm the bot resumes and no join request is counted twice.
+
+
+## Boards (five independent bots)
+
+- `BOT_TOKEN` is the **control bot**. Only admins use it. It shows the five boards, sets or clears each board's bot token, manages admins, the password and the backup channel.
+- Boards 1 to 5 each have their own bot token, set from the control bot ("Boards overview" → board → Set bot token). Each board keeps its own destinations, start message, broadcasts, users, statistics and helper bots (up to five per board).
+- Clearing or replacing a board's token keeps that board's data.
+- `BOT_SECRET_KEY` is required to store any token (board or helper).
+- `BACKUP_CHANNEL_ID` (or the panel) sets one backup channel for all boards. Every board bot must be an admin of it.
+- Admins and the password apply to every bot.
+- Supabase: apply `deploy/supabase/v6_board_primary_keys.sql` before running the boards code.

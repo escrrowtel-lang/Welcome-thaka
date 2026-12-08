@@ -58,16 +58,16 @@ async function build() {
 test('extra admin has full panel access, including the Admins screen', async () => {
   const { db, api, app } = await build();
   await addExtraAdmin(db, { ownerId: ADMIN_ID, userId: '777003' });
-  await app.handleUpdate(adminUpdate(777003, '/admin'));
-  assert.ok(texts(api).some((t) => t.includes('Admin panel')), 'extra admin sees the panel');
+  await app.handleBoardUpdate(1, adminUpdate(777003, '/admin'));
+  assert.ok(texts(api).some((t) => t.includes('admin panel')), 'extra admin sees the panel');
 
   api.calls.length = 0;
-  await app.handleUpdate(cbUpdate(777003, 'admins'));
+  await app.handleBoardUpdate(1, cbUpdate(777003, 'admins'));
   assert.ok(texts(api).some((t) => t.startsWith('Admins')), 'extra admin sees the Admins screen');
 });
 
 test('a stranger is not an admin at all', async () => {
   const { db, api, app } = await build();
-  await app.handleUpdate(cbUpdate(5555, 'admins'));
+  await app.handleBoardUpdate(1, cbUpdate(5555, 'admins'));
   assert.ok(!texts(api).some((t) => t.includes('Admin') || t.includes('Sirf owner')));
 });

@@ -13,6 +13,13 @@ import { openDb } from '../src/db/client.js';
 import { migrate } from '../src/db/database.js';
 import { createDestination } from '../src/db/repositories/destinations.js';
 import { TOKEN, ADMIN_ID, NOW } from './helpers.js';
+import { deriveKey, encryptSecret, tokenHint } from '../src/security/secrets.js';
+
+// Board 1 has its own bot. Join requests reach that bot, not the control bot.
+const BOARD_TOKEN = '222222222:AAE2EBoardToken_abcdefghijklmnopqrstuvwx';
+const BOARD_ID = 998;
+const CONTROL_ID = 999;
+const SECRET = 'e2e-secret-key-for-tests-only-0123456789';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CHAT_ID = -100777;
@@ -23,13 +30,19 @@ function startMockTelegram(onCall) {
     let raw = '';
     req.on('data', (c) => { raw += c; });
     req.on('end', async () => {
-      const method = req.url.split('/').pop();
+      // URL shape: /bot<token>/<method>
+      const [, botPart = '', method = ''] = req.url.split('/');
+      const token = botPart.replace(/^bot/, '');
+      const isBoard = token === BOARD_TOKEN;
       const params = raw ? JSON.parse(raw) : {};
-      onCall(method, params);
+      onCall(method, params, token);
       let result;
-      if (method === 'getMe') result = { id: 999, is_bot: true, username: 'mock_welcome_bot' };
-      else if (method === 'getUpdates') {
-        if (!sentJoin) {
+      if (method === 'getMe') {
+        result = isBoard
+          ? { id: BOARD_ID, is_bot: true, username: 'mock_board_bot' }
+          : { id: CONTROL_ID, is_bot: true, username: 'mock_control_bot' };
+      } else if (method === 'getUpdates') {
+        if (isBoard && !sentJoin) {
           sentJoin = true;
           result = [{
             update_id: 5001,
@@ -59,7 +72,11 @@ test('end to end: join request is recorded, DM sent, nothing approved, clean shu
   // Seed the destination the mock join request refers to.
   const seed = await openDb({ databasePath: dbFile });
   await migrate(seed, { databasePath: dbFile });
-  await createDestination(seed, { chatId: String(CHAT_ID), title: 'E2E Chat', maxDestinations: 5 });
+  await createDestination(seed, 1, { chatId: String(CHAT_ID), title: 'E2E Chat', maxDestinations: 5 });
+  // Board 1's bot token, stored encrypted the way the panel stores it.
+  seed.raw.prepare(`UPDATE boards SET token_enc = ?, token_hint = ?, telegram_id = ?, username = ?, status = 'active'
+                    WHERE board_no = 1`)
+    .run(encryptSecret(deriveKey(SECRET), BOARD_TOKEN), tokenHint(BOARD_TOKEN), String(BOARD_ID), 'mock_board_bot');
   seed.raw.prepare("UPDATE destinations SET welcome_text = 'Hi {first_name}, {chat_title} request is pending.' WHERE chat_id = ?")
     .run(String(CHAT_ID));
   seed.close();
@@ -73,6 +90,7 @@ test('end to end: join request is recorded, DM sent, nothing approved, clean shu
     env: {
       PATH: process.env.PATH,
       BOT_TOKEN: TOKEN,
+      BOT_SECRET_KEY: SECRET,
       ADMIN_ID,
       DATABASE_PATH: dbFile,
       HEALTH_PORT: '0',

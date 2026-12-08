@@ -19,14 +19,16 @@ export class BroadcastRunner {
   /**
    * @param {object} deps
    * @param {object} deps.db database client (see src/db/client.js)
+   * @param {number} deps.board board number (1-5) whose users receive this broadcast
    * @param {{call: Function}} deps.api
    * @param {object} deps.logger
    * @param {number} deps.perSecond
    * @param {(ms: number) => Promise<void>} [deps.sleep]
    * @param {() => number} [deps.now]
    */
-  constructor({ db, api, logger, perSecond, sleep = defaultSleep, now = Date.now }) {
+  constructor({ db, board, api, logger, perSecond, sleep = defaultSleep, now = Date.now }) {
     this.db = db;
+    this.board = board;
     this.api = api;
     this.logger = logger;
     this.gapMs = Math.ceil(1000 / perSecond);
@@ -46,7 +48,7 @@ export class BroadcastRunner {
    */
   async start(broadcastId) {
     if (this.active) return { started: false, reason: 'another_broadcast_running' };
-    const total = await countRecipients(this.db);
+    const total = await countRecipients(this.db, this.board);
     if (!(await claimForSending(this.db, broadcastId, { total, now: this.now() }))) {
       return { started: false, reason: 'not_a_draft' };
     }
@@ -65,7 +67,7 @@ export class BroadcastRunner {
     let afterUserId = '';
     try {
       for (;;) {
-        const batch = await recipientBatch(this.db, { afterUserId, limit: BATCH_SIZE });
+        const batch = await recipientBatch(this.db, this.board, { afterUserId, limit: BATCH_SIZE });
         if (batch.length === 0) break;
 
         for (const userId of batch) {
@@ -110,7 +112,7 @@ export class BroadcastRunner {
           continue;
         }
         if (c.reason === DELIVERY_REASONS.BLOCKED) {
-          await markBlocked(this.db, userId, this.now());
+          await markBlocked(this.db, this.board, userId, this.now());
         }
         return false;
       }
