@@ -55,7 +55,7 @@ async function build() {
 }
 
 
-test('extra admin can open the panel; only the owner gets the Admins screen', async () => {
+test('extra admin has full panel access, including the Admins screen', async () => {
   const { db, api, app } = await build();
   await addExtraAdmin(db, { ownerId: ADMIN_ID, userId: '777003' });
   await app.handleUpdate(adminUpdate(777003, '/admin'));
@@ -63,12 +63,7 @@ test('extra admin can open the panel; only the owner gets the Admins screen', as
 
   api.calls.length = 0;
   await app.handleUpdate(cbUpdate(777003, 'admins'));
-  assert.ok(texts(api).some((t) => t.includes('Sirf owner')), 'extra admin is refused the Admins screen');
-  assert.ok(!texts(api).some((t) => t.startsWith('Admins\n')));
-
-  api.calls.length = 0;
-  await app.handleUpdate(cbUpdate(Number(ADMIN_ID), 'admins'));
-  assert.ok(texts(api).some((t) => t.startsWith('Admins')), 'owner sees the Admins screen');
+  assert.ok(texts(api).some((t) => t.startsWith('Admins')), 'extra admin sees the Admins screen');
 });
 
 test('a stranger is not an admin at all', async () => {

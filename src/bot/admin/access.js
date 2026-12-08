@@ -96,7 +96,7 @@ export function createAdminGate({ db, api, logger, config, auth, adminState, bot
       ids.length ? 'Extra admins:' : 'Abhi koi extra admin nahin hai.',
       ...ids.map((id) => `• ${id}`),
       '',
-      'Extra admin ko poora panel access milta hai. Sirf owner naye admin add ya remove kar sakta hai.',
+      'Extra admin ko poora panel access milta hai, aur wo bhi naye admin add ya remove kar sakta hai. Owner (ADMIN_ID) ko koi remove nahin kar sakta.',
     ];
     return send(chatId, lines.join('\n'), kb.admins(ids));
   }
@@ -213,9 +213,6 @@ export function createAdminGate({ db, api, logger, config, auth, adminState, bot
       }
       if (data === 'bots') return showBots(chatId);
       if (data === 'admins' || data.startsWith('adm:')) {
-        if (String(adminId) !== String(config.adminId)) {
-          return send(chatId, 'Sirf owner admins manage kar sakta hai.', kb.back());
-        }
         if (data === 'admins') return showAdmins(chatId);
         if (data === 'adm:add') {
           adminState.set(adminId, { kind: 'admin_add' });
