@@ -26,11 +26,25 @@ export const keyboards = {
     ],
   }),
 
+  buttonsMenu: (dest) => {
+    const rows = [
+      [btn(dest.extra_url ? 'Button 1: change' : 'Button 1: set', `d:${dest.id}:b1`)],
+      [btn(dest.button2_url ? 'Button 2: change' : 'Button 2: set', `d:${dest.id}:b2`)],
+    ];
+    const remove = [];
+    if (dest.extra_url) remove.push(btn('🗑 Remove 1', `d:${dest.id}:b1rm`));
+    if (dest.button2_url) remove.push(btn('🗑 Remove 2', `d:${dest.id}:b2rm`));
+    if (remove.length) rows.push(remove);
+    rows.push([btn('✏️ Share name', `d:${dest.id}:share`)]);
+    rows.push([btn('⬅️ Back', `d:${dest.id}`)]);
+    return { inline_keyboard: rows };
+  },
+
   destinationDetail: (dest) => ({
     inline_keyboard: [
       [btn(dest.enabled ? '⏸ Disable' : '▶️ Enable', `d:${dest.id}:${dest.enabled ? 'off' : 'on'}`)],
       [btn('✏️ Welcome text', `d:${dest.id}:txt`), btn('🖼 Welcome image', `d:${dest.id}:img`)],
-      [btn('🔗 Link & button', `d:${dest.id}:link`), btn('👀 Preview DM', `d:${dest.id}:prev`)],
+      [btn('🔘 Buttons', `d:${dest.id}:btns`), btn('👀 Preview DM', `d:${dest.id}:prev`)],
       [btn('🗑 Clear image', `d:${dest.id}:noimg`), btn('📊 Stats', `d:${dest.id}:stats`)],
       [btn('🗄 Remove (archive)', `d:${dest.id}:rm`)],
       [btn('⬅️ Destinations', 'dests'), btn('⬅️ Main menu', 'menu')],
@@ -100,8 +114,8 @@ export const texts = {
     const media = dest.welcome_image_file_id
       ? `${dest.welcome_media_type === 'video' ? 'video' : 'photo'}${dest.welcome_image_backup_message_id ? ' (backed up)' : ' (no backup)'}`
       : 'none';
-    const link1 = dest.extra_url ? `${dest.button_label || 'Open'} → ${dest.extra_url}` : 'none';
-    const link2 = dest.button2_url ? `${dest.button2_label || 'Open'} → ${dest.button2_url}` : 'none';
+    const link1 = dest.extra_url ? `${dest.button_label} → ${dest.extra_url}` : 'none';
+    const link2 = dest.button2_url ? `${dest.button2_label} → ${dest.button2_url}` : 'none';
     return [
       `${dest.title}`,
       `Chat ID: ${dest.chat_id}`,
@@ -110,7 +124,7 @@ export const texts = {
       `Welcome media: ${media}`,
       `Button 1 (link): ${link1}`,
       `Button 2 (link): ${link2}`,
-      'Button 3: Share (always last, when a target exists)',
+      `Button 3 (Share): ${dest.share_label && dest.share_label.trim() ? dest.share_label : '📤 Share'} (always last, when a target exists)`,
       '',
       'Welcome text:',
       dest.welcome_text && dest.welcome_text.trim() ? dest.welcome_text : `(default) ${DEFAULT_WELCOME_TEXT}`,
@@ -140,13 +154,25 @@ export const texts = {
 
   promptImage: (dest) => `Send a photo or a video to use as the welcome message media for ${dest.title}. Send /cancel to stop.`,
 
-  promptLink: (dest) => [
-    `Send the link buttons for ${dest.title}, one per line, as Label | link.`,
-    'Line 1: https://example.com/rules | Read the rules',
-    'Line 2 (optional): https://example.com/join | Join us',
-    'Only https links are accepted. Send "-" to remove both link buttons.',
-    'A Share button is added automatically below them.',
+  buttonsMenu: (dest) => [
+    `Buttons · ${dest.title}`,
+    '',
+    `Button 1: ${dest.extra_url ? `${dest.button_label} → ${dest.extra_url}` : 'not set'}`,
+    `Button 2: ${dest.button2_url ? `${dest.button2_label} → ${dest.button2_url}` : 'not set'}`,
+    `Button 3 (Share): ${dest.share_label && dest.share_label.trim() ? dest.share_label : '📤 Share'} · sirf naam badal sakte hain, action fixed hai`,
+    '',
+    'Button 1 aur 2 ke liye pehle link, phir naam poochha jayega.',
   ].join('\n'),
+
+  promptButtonLink: (dest, slot) => [
+    `Button ${slot} ka link bhejiye (${dest.title}).`,
+    'Sirf https links chalenge, jaise https://example.com/rules',
+    'Remove karne ke liye "-" bhejiye.',
+  ].join('\n'),
+
+  promptButtonName: (slot) => `Ab Button ${slot} ka naam bhejiye (40 characters tak). Ye button par dikhega.`,
+
+  promptShareName: () => 'Share button ka naam bhejiye (40 characters tak). Default par wapas jaane ke liye "-" bhejiye. Share ka kaam hamesha same rahega: chat share hogi.',
 
   promptAddDestination: () => [
     'Send the chat for this destination. You can send:',

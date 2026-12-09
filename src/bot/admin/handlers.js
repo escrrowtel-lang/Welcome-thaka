@@ -34,15 +34,6 @@ import {
 import { TelegramApiError } from '../../telegram/client.js';
 import { classifyError } from '../../telegram/errors.js';
 
-/** Parses "Label | https://..." into {label, url}, or null when invalid. */
-export function parseLinkLine(line) {
-  const [rawUrl = '', ...rest] = line.split('|');
-  const url = rawUrl.trim();
-  if (!isSafeHttpsUrl(url)) return null;
-  const label = normalizeButtonLabel(rest.join('|')) ?? 'Open link';
-  return { label, url };
-}
-
 /**
  * Board panel: everything an admin does on one board's bot. `board` is 1-5.
  * Every query is scoped to this board, so one board never sees another's data.
@@ -172,35 +163,46 @@ export function createAdminHandlers({ db, board, api, logger, config, runner, ad
       return showDestination(chatId, dest.id);
     }
 
-    if (state.kind === 'dest_link') {
-      // Line 1 sets link button 1, line 2 sets link button 2. "-" clears everything.
+    if (state.kind === 'btn_link') {
+      const target = await getActiveById(db, board, state.destId ?? -1);
+      if (!target) { adminState.clear(adminId); return send(chatId, 'That destination no longer exists.', keyboards.backToMenu()); }
+      const slot = state.slot;
       if (text === '-') {
-        await updateDestination(db, dest.id, {
-          extra_url: null, button_label: null, button2_url: null, button2_label: null,
-        }, now());
-      } else {
-        const [line1 = '', line2 = ''] = text.split('\n').map((l) => l.trim());
-        const parsed1 = parseLinkLine(line1);
-        if (!parsed1) {
-          return send(chatId, 'Line 1 must be "Label | https://..." (or "-" to clear). Try again, or send /cancel.', keyboards.cancelInput());
-        }
-        const fields = { extra_url: parsed1.url, button_label: parsed1.label };
-        if (line2 === '-' || line2 === '') {
-          fields.button2_url = null;
-          fields.button2_label = null;
-        } else {
-          const parsed2 = parseLinkLine(line2);
-          if (!parsed2) {
-            return send(chatId, 'Line 2 must be "Label | https://..." or "-" to clear. Try again, or send /cancel.', keyboards.cancelInput());
-          }
-          fields.button2_url = parsed2.url;
-          fields.button2_label = parsed2.label;
-        }
-        await updateDestination(db, dest.id, fields, now());
+        const fields = slot === 1 ? { extra_url: null, button_label: null } : { button2_url: null, button2_label: null };
+        await updateDestination(db, target.id, fields, now());
+        adminState.clear(adminId);
+        return send(chatId, texts.buttonsMenu(await getActiveById(db, board, target.id)), keyboards.buttonsMenu(await getActiveById(db, board, target.id)));
       }
+      if (!isSafeHttpsUrl(text)) {
+        return send(chatId, 'Ye https link nahin hai. https:// se shuru hone wala link bhejiye, ya "-" bhejiye remove karne ke liye.', keyboards.cancelInput());
+      }
+      adminState.set(adminId, { kind: 'btn_name', destId: target.id, slot, url: text });
+      return send(chatId, texts.promptButtonName(slot), keyboards.cancelInput());
+    }
+
+    if (state.kind === 'btn_name') {
+      const target = await getActiveById(db, board, state.destId ?? -1);
+      if (!target) { adminState.clear(adminId); return send(chatId, 'That destination no longer exists.', keyboards.backToMenu()); }
+      const label = normalizeButtonLabel(text);
+      if (!label) return send(chatId, 'Naam khali nahin ho sakta. Naam bhejiye, ya /cancel dabaiye.', keyboards.cancelInput());
+      const fields = state.slot === 1
+        ? { extra_url: state.url, button_label: label }
+        : { button2_url: state.url, button2_label: label };
+      await updateDestination(db, target.id, fields, now());
       adminState.clear(adminId);
-      await send(chatId, 'Link buttons saved.');
-      return showDestination(chatId, dest.id);
+      await send(chatId, `Button ${state.slot} save ho gaya.`);
+      return send(chatId, texts.buttonsMenu(await getActiveById(db, board, target.id)), keyboards.buttonsMenu(await getActiveById(db, board, target.id)));
+    }
+
+    if (state.kind === 'btn_share') {
+      const target = await getActiveById(db, board, state.destId ?? -1);
+      if (!target) { adminState.clear(adminId); return send(chatId, 'That destination no longer exists.', keyboards.backToMenu()); }
+      const label = text === '-' ? null : normalizeButtonLabel(text);
+      if (text !== '-' && !label) return send(chatId, 'Naam khali nahin ho sakta. Naam bhejiye, "-" default ke liye, ya /cancel.', keyboards.cancelInput());
+      await updateDestination(db, target.id, { share_label: label }, now());
+      adminState.clear(adminId);
+      await send(chatId, 'Share button ka naam save ho gaya.');
+      return send(chatId, texts.buttonsMenu(await getActiveById(db, board, target.id)), keyboards.buttonsMenu(await getActiveById(db, board, target.id)));
     }
 
     if (state.kind === 'broadcast') {
@@ -287,9 +289,22 @@ export function createAdminHandlers({ db, board, api, logger, config, runner, ad
       case 'noimg':
         await clearWelcomeImage({ db, destinationId: id, now: now() });
         return showDestination(chatId, id);
+      case 'btns':
       case 'link':
-        adminState.set(adminId, { kind: 'dest_link', destId: id });
-        return send(chatId, texts.promptLink(dest), keyboards.cancelInput());
+        return send(chatId, texts.buttonsMenu(dest), keyboards.buttonsMenu(dest));
+      case 'b1':
+      case 'b2':
+        adminState.set(adminId, { kind: 'btn_link', destId: id, slot: action === 'b1' ? 1 : 2 });
+        return send(chatId, texts.promptButtonLink(dest, action === 'b1' ? 1 : 2), keyboards.cancelInput());
+      case 'b1rm':
+        await updateDestination(db, id, { extra_url: null, button_label: null }, now());
+        return send(chatId, texts.buttonsMenu(await getActiveById(db, board, id)), keyboards.buttonsMenu(await getActiveById(db, board, id)));
+      case 'b2rm':
+        await updateDestination(db, id, { button2_url: null, button2_label: null }, now());
+        return send(chatId, texts.buttonsMenu(await getActiveById(db, board, id)), keyboards.buttonsMenu(await getActiveById(db, board, id)));
+      case 'share':
+        adminState.set(adminId, { kind: 'btn_share', destId: id });
+        return send(chatId, texts.promptShareName(), keyboards.cancelInput());
       case 'prev': {
         const vars = buildTemplateVars({
           user: { first_name: 'Alex', last_name: 'Example', username: 'example_user' },

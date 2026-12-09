@@ -96,11 +96,3 @@ test('Share button has no target without a username or link 1, and unsafe link 2
   assert.equal(shareOnly.replyMarkup.inline_keyboard[0][0].text, '📤 Share');
 });
 
-test('admin link lines parse as Label | https link, and reject unsafe links', async () => {
-  const { parseLinkLine } = await import('../src/bot/admin/handlers.js');
-  assert.deepEqual(parseLinkLine('https://example.com/rules | Read the rules'),
-    { label: 'Read the rules', url: 'https://example.com/rules' });
-  assert.deepEqual(parseLinkLine('https://example.com'), { label: 'Open link', url: 'https://example.com' });
-  assert.equal(parseLinkLine('http://example.com | Plain'), null);
-  assert.equal(parseLinkLine('not a url | Label'), null);
-});

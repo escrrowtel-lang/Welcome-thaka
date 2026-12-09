@@ -211,4 +211,10 @@ export const MIGRATIONS = [
     // SQLite already has these keys from version 4.
     up: 'SELECT 1;',
   },
+  {
+    version: 7,
+    name: 'share_button_label',
+    // Name of the Share button on the welcome message (default "📤 Share" when null).
+    up: 'ALTER TABLE destinations ADD COLUMN share_label TEXT;',
+  },
 ];

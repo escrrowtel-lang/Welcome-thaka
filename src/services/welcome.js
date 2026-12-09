@@ -48,7 +48,8 @@ export function buildTemplateVars({ user, chat }) {
 /**
  * Builds the Telegram payload for a destination's welcome message.
  * Buttons, top to bottom: link 1 (if set), link 2 (if set), Share (if a
- * target exists). The share target is the chat's public link, or link 1 when
+ * target exists). The Share button's name is the admin's share_label, or "📤 Share".
+ * Its action is always "share this chat", and cannot be changed from the panel. The share target is the chat's public link, or link 1 when
  * the chat has no public username.
  * @returns {{text: string, mediaType: 'photo' | 'video' | null, mediaFileId: string | null, replyMarkup: object | null}}
  */
@@ -69,7 +70,7 @@ export function buildWelcomePayload(dest, vars, { chatUsername = null } = {}) {
   const shareTarget = chatUsername ? `https://t.me/${chatUsername}` : (link1 ? link1.url : null);
   if (shareTarget) {
     rows.push([{
-      text: '📤 Share',
+      text: dest.share_label && dest.share_label.trim() !== '' ? dest.share_label.trim().slice(0, 40) : '📤 Share',
       url: `https://t.me/share/url?url=${encodeURIComponent(shareTarget)}&text=${encodeURIComponent(dest.title ?? '')}`,
     }]);
   }
