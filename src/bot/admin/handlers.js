@@ -199,6 +199,32 @@ export function createAdminHandlers({ db, board, api, logger, config, runner, ad
       return send(chatId, texts.buttonsMenu(await getActiveById(db, board, target.id)), keyboards.buttonsMenu(await getActiveById(db, board, target.id)));
     }
 
+    if (state.kind === 'btn_share_link') {
+      const target = await getActiveById(db, board, state.destId ?? -1);
+      if (!target) { adminState.clear(adminId); return send(chatId, 'That destination no longer exists.', keyboards.backToMenu()); }
+      if (text === '-') {
+        await updateDestination(db, target.id, { share_url: null, share_label: null }, now());
+        adminState.clear(adminId);
+        return send(chatId, texts.buttonsMenu(await getActiveById(db, board, target.id)), keyboards.buttonsMenu(await getActiveById(db, board, target.id)));
+      }
+      if (!isSafeHttpsUrl(text)) {
+        return send(chatId, 'Ye https link nahin hai. https:// se shuru hone wala link bhejiye, ya "-" bhejiye link hatane ke liye.', keyboards.cancelInput());
+      }
+      adminState.set(adminId, { kind: 'btn_share_name', destId: target.id, url: text });
+      return send(chatId, texts.promptShareLinkName(), keyboards.cancelInput());
+    }
+
+    if (state.kind === 'btn_share_name') {
+      const target = await getActiveById(db, board, state.destId ?? -1);
+      if (!target) { adminState.clear(adminId); return send(chatId, 'That destination no longer exists.', keyboards.backToMenu()); }
+      const label = normalizeButtonLabel(text);
+      if (!label) return send(chatId, 'Naam khali nahin ho sakta. Naam bhejiye, ya /cancel dabaiye.', keyboards.cancelInput());
+      await updateDestination(db, target.id, { share_url: state.url, share_label: label }, now());
+      adminState.clear(adminId);
+      await send(chatId, 'Button 3 ka link save ho gaya.');
+      return send(chatId, texts.buttonsMenu(await getActiveById(db, board, target.id)), keyboards.buttonsMenu(await getActiveById(db, board, target.id)));
+    }
+
     if (state.kind === 'btn_share') {
       const target = await getActiveById(db, board, state.destId ?? -1);
       if (!target) { adminState.clear(adminId); return send(chatId, 'That destination no longer exists.', keyboards.backToMenu()); }
@@ -316,6 +342,12 @@ export function createAdminHandlers({ db, board, api, logger, config, runner, ad
       case 'share':
         adminState.set(adminId, { kind: 'btn_share', destId: id });
         return send(chatId, texts.promptShareName(), keyboards.cancelInput());
+      case 'sharelink':
+        adminState.set(adminId, { kind: 'btn_share_link', destId: id });
+        return send(chatId, texts.promptShareLink(dest), keyboards.cancelInput());
+      case 'sharerm':
+        await updateDestination(db, id, { share_url: null, share_label: null }, now());
+        return send(chatId, texts.buttonsMenu(await getActiveById(db, board, id)), keyboards.buttonsMenu(await getActiveById(db, board, id)));
       case 'prev': {
         const vars = buildTemplateVars({
           user: { first_name: 'Alex', last_name: 'Example', username: 'example_user' },

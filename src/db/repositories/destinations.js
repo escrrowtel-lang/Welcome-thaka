@@ -27,6 +27,7 @@ const EDITABLE = new Set([
   'button2_label',
   'button2_url',
   'share_label',
+  'share_url',
 ]);
 
 /** Destinations are looked up by id. Ids are unique across boards, and callers check the board. */

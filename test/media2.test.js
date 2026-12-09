@@ -7,7 +7,7 @@ import { createDestination, getActiveById } from '../src/db/repositories/destina
 import { sendWelcomeDm, handleJoinRequest } from '../src/services/welcome.js';
 import { storeWelcomeMedia, clearWelcomeImage } from '../src/services/media.js';
 import { getExtraMedia } from '../src/db/repositories/welcomeMedia.js';
-import { isAutoAcceptOn } from '../src/services/autoAccept.js';
+import { isAutoAcceptOn, setAutoAccept } from '../src/services/autoAccept.js';
 
 const dest = (over = {}) => ({
   id: 1, title: 'Room', welcome_text: 'Welcome {first_name}', welcome_image_file_id: 'PHOTO1',
@@ -63,7 +63,7 @@ test('second media slot is stored and cleared without touching the first', async
   assert.equal((await getActiveById(db, 1, d.id)).welcome_image_file_id, 'P-ONE');
 });
 
-test('auto-accept: off by default; when on, approve is scheduled 10 seconds after the DM', async () => {
+test('auto-accept: off by default; when on, the request is approved right after the DM', async () => {
   const db = await memoryDb();
   const d = await createDestination(db, 1, { chatId: '-100990', title: 'Accept Room', maxDestinations: 5 });
   assert.equal(await isAutoAcceptOn(db, 1), false);
@@ -75,11 +75,8 @@ test('auto-accept: off by default; when on, approve is scheduled 10 seconds afte
     user_chat_id: 4010,
   };
   const api = fakeApi();
-  const scheduled = [];
-  const schedule = (fn, ms) => scheduled.push({ fn, ms });
-  await handleJoinRequest({ db, api, logger: silentLogger, board: 1, now: NOW, schedule }, jr);
-  assert.equal(scheduled.length, 0, 'no approve while auto-accept is off');
-  assert.ok(!api.methods().includes('approveChatJoinRequest'));
+  await handleJoinRequest({ db, api, logger: silentLogger, board: 1, now: NOW }, jr);
+  assert.ok(!api.methods().includes('approveChatJoinRequest'), 'no approve while auto-accept is off');
 
   // Turn it on from the board panel, then send another request.
   const app = createApp({ config: testConfig(), db, api, logger: silentLogger, botInfo: { id: 999, username: 'b' }, now: () => NOW, sleep: async () => {} });
@@ -88,13 +85,26 @@ test('auto-accept: off by default; when on, approve is scheduled 10 seconds afte
   assert.equal(await isAutoAcceptOn(db, 1), true);
 
   const jr2 = { ...jr, from: { ...jr.from, id: 4011 }, user_chat_id: 4011 };
-  await handleJoinRequest({ db, api, logger: silentLogger, board: 1, now: NOW, schedule }, jr2);
-  assert.equal(scheduled.length, 1);
-  assert.equal(scheduled[0].ms, 10_000);
-  await scheduled[0].fn();
+  await handleJoinRequest({ db, api, logger: silentLogger, board: 1, now: NOW }, jr2);
   const approve = api.calls.find((c) => c.method === 'approveChatJoinRequest');
-  assert.ok(approve, 'approve sent after the delay');
+  assert.ok(approve, 'approved right after the welcome DM');
   assert.equal(approve.params.user_id, 4011);
   assert.equal(String(approve.params.chat_id), '-100990');
   assert.ok(d.id);
 });
+
+test('auto-accept: a failed DM leaves the request pending (no approve)', async () => {
+  const db = await memoryDb();
+  await createDestination(db, 1, { chatId: '-100991', title: 'Pending Room', maxDestinations: 5 });
+  await setAutoAccept(db, 1, true);
+  const api = fakeApi({ sendMessage: new Error('boom') });
+  const jr = {
+    chat: { id: -100991, type: 'supergroup', title: 'Pending Room' },
+    from: { id: 4020, is_bot: false, first_name: 'Bo' },
+    date: Math.floor(NOW / 1000),
+    user_chat_id: 4020,
+  };
+  await handleJoinRequest({ db, api, logger: silentLogger, board: 1, now: NOW }, jr);
+  assert.ok(!api.methods().includes('approveChatJoinRequest'));
+});
+

@@ -1,10 +1,8 @@
-// Auto-accept per board: after the welcome DM has been delivered, the join request is
-// approved after a short delay, so the user has time to read the message first.
-// Off by default. Turned on and off from the board's admin panel.
+// Auto-accept per board: right after the welcome DM has been delivered, the join request
+// is approved. Off by default. Turned on and off from the board's admin panel.
 
 import { getSetting, setSetting } from '../db/repositories/settings.js';
 
-export const AUTO_ACCEPT_DELAY_MS = 10_000;
 const KEY = 'auto_accept';
 
 export async function isAutoAcceptOn(db, board) {

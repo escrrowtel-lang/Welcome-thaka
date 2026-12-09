@@ -233,4 +233,10 @@ export const MIGRATIONS = [
       );
     `,
   },
+  {
+    version: 9,
+    name: 'share_button_link',
+    // Optional own link for the Share button (default: Telegram's share action when null).
+    up: 'ALTER TABLE destinations ADD COLUMN share_url TEXT;',
+  },
 ];

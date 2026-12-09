@@ -6,6 +6,13 @@ import { PLACEHOLDERS, DEFAULT_WELCOME_TEXT } from '../../services/welcome.js';
 
 const btn = (text, data) => ({ text, callback_data: data });
 
+/** One line describing the third button: the admin's link, or the Share action. */
+const shareLine = (dest) => {
+  const name = dest.share_label && dest.share_label.trim() ? dest.share_label : null;
+  if (dest.share_url) return `${name ?? '🔗 Link'} → ${dest.share_url}`;
+  return `${name ?? '📤 Share'} (Share action: chat share hogi)`;
+};
+
 export const keyboards = {
   mainMenu: (autoAcceptOn = false) => ({
     inline_keyboard: [
@@ -36,7 +43,10 @@ export const keyboards = {
     if (dest.extra_url) remove.push(btn('🗑 Remove 1', `d:${dest.id}:b1rm`));
     if (dest.button2_url) remove.push(btn('🗑 Remove 2', `d:${dest.id}:b2rm`));
     if (remove.length) rows.push(remove);
-    rows.push([btn('✏️ Share name', `d:${dest.id}:share`)]);
+    rows.push([btn(dest.share_url ? 'Button 3: change link' : 'Button 3: set link', `d:${dest.id}:sharelink`)]);
+    const shareRow = [btn('✏️ Button 3 name', `d:${dest.id}:share`)];
+    if (dest.share_url) shareRow.push(btn('🗑 Remove 3 link', `d:${dest.id}:sharerm`));
+    rows.push(shareRow);
     rows.push([btn('⬅️ Back', `d:${dest.id}`)]);
     return { inline_keyboard: rows };
   },
@@ -127,7 +137,7 @@ export const texts = {
       `Welcome media 2: ${dest.extra_media ? (dest.extra_media.type === 'video' ? 'video' : 'photo') + (dest.extra_media.backupMessageId ? ' (backed up)' : ' (no backup)') : 'none'}${dest.extra_media && !media.startsWith('none') ? ' · sent as one album with media 1' : ''}`,
       `Button 1 (link): ${link1}`,
       `Button 2 (link): ${link2}`,
-      `Button 3 (Share): ${dest.share_label && dest.share_label.trim() ? dest.share_label : '📤 Share'} (always last, when a target exists)`,
+      `Button 3: ${shareLine(dest)} (always last)`,
       '',
       'Welcome text:',
       dest.welcome_text && dest.welcome_text.trim() ? dest.welcome_text : `(default) ${DEFAULT_WELCOME_TEXT}`,
@@ -162,9 +172,10 @@ export const texts = {
     '',
     `Button 1: ${dest.extra_url ? `${dest.button_label} → ${dest.extra_url}` : 'not set'}`,
     `Button 2: ${dest.button2_url ? `${dest.button2_label} → ${dest.button2_url}` : 'not set'}`,
-    `Button 3 (Share): ${dest.share_label && dest.share_label.trim() ? dest.share_label : '📤 Share'} · sirf naam badal sakte hain, action fixed hai`,
+    `Button 3: ${shareLine(dest)}`,
     '',
-    'Button 1 aur 2 ke liye pehle link, phir naam poochha jayega.',
+    'Button 1, 2 aur 3 ke liye pehle link, phir naam poochha jayega.',
+    'Button 3 par link na ho to wo Share button hota hai (chat share karta hai). Naam kisi bhi waqt badal sakte hain.',
   ].join('\n'),
 
   promptButtonLink: (dest, slot) => [
@@ -174,6 +185,14 @@ export const texts = {
   ].join('\n'),
 
   promptButtonName: (slot) => `Ab Button ${slot} ka naam bhejiye (40 characters tak). Ye button par dikhega.`,
+
+  promptShareLink: (dest) => [
+    `Button 3 ka link bhejiye (${dest.title}).`,
+    'Sirf https links chalenge, jaise https://example.com/rules',
+    'Link hatane ke liye "-" bhejiye (wapas Share button ho jayega).',
+  ].join('\n'),
+
+  promptShareLinkName: () => 'Ab Button 3 ka naam bhejiye (40 characters tak). Ye button par dikhega.',
 
   promptShareName: () => 'Share button ka naam bhejiye (40 characters tak). Default par wapas jaane ke liye "-" bhejiye. Share ka kaam hamesha same rahega: chat share hogi.',
 

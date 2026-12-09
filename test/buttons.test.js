@@ -77,3 +77,27 @@ test('payload: default Share label is used when none is set', () => {
   const { replyMarkup } = buildWelcomePayload({ title: 'Room', welcome_text: 'hi' }, {}, { chatUsername: 'room' });
   assert.equal(replyMarkup.inline_keyboard[0][0].text, '📤 Share');
 });
+
+test('button 3: admin link replaces the Share action; removing it restores Share', async () => {
+  const { db, api, app, id } = await setup();
+  await app.handleBoardUpdate(1, cb(ADMIN_ID, `d:${id}:sharelink`));
+  await app.handleBoardUpdate(1, msg(ADMIN_ID, 'http://insecure.example'));
+  assert.equal((await getActiveById(db, 1, id)).share_url, null, 'http link rejected');
+  await app.handleBoardUpdate(1, msg(ADMIN_ID, 'https://example.com/join'));
+  assert.equal((await getActiveById(db, 1, id)).share_url, null, 'link alone does not save yet');
+  await app.handleBoardUpdate(1, msg(ADMIN_ID, 'Open Site'));
+  let dest = await getActiveById(db, 1, id);
+  assert.equal(dest.share_url, 'https://example.com/join');
+  assert.equal(dest.share_label, 'Open Site');
+
+  const withLink = buildWelcomePayload(dest, {}, { chatUsername: 'rules_room' }).replyMarkup.inline_keyboard;
+  assert.deepEqual(withLink.at(-1), [{ text: 'Open Site', url: 'https://example.com/join' }]);
+
+  await app.handleBoardUpdate(1, cb(ADMIN_ID, `d:${id}:sharerm`));
+  dest = await getActiveById(db, 1, id);
+  assert.equal(dest.share_url, null);
+  const shareOnly = buildWelcomePayload(dest, {}, { chatUsername: 'rules_room' }).replyMarkup.inline_keyboard;
+  assert.match(shareOnly.at(-1)[0].url, /^https:\/\/t\.me\/share\/url\?/);
+  assert.equal(shareOnly.at(-1)[0].text, '📤 Share');
+  assert.ok(api);
+});

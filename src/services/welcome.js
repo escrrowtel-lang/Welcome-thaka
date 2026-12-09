@@ -9,7 +9,7 @@ import { findActiveByChatId } from '../db/repositories/destinations.js';
 import { findJoinRequest, insertJoinRequestIfNew, setDmResult } from '../db/repositories/joinRequests.js';
 import { getExtraMedia } from '../db/repositories/welcomeMedia.js';
 import { truncate, isSafeHttpsUrl } from './validation.js';
-import { isAutoAcceptOn, AUTO_ACCEPT_DELAY_MS } from './autoAccept.js';
+import { isAutoAcceptOn } from './autoAccept.js';
 
 export const DEFAULT_WELCOME_TEXT = [
   'Hello {first_name}!',
@@ -49,10 +49,10 @@ export function buildTemplateVars({ user, chat }) {
 
 /**
  * Builds the Telegram payload for a destination's welcome message.
- * Buttons, top to bottom: link 1 (if set), link 2 (if set), Share (if a
- * target exists). The Share button's name is the admin's share_label, or "📤 Share".
- * Its action is always "share this chat", and cannot be changed from the panel. The share target is the chat's public link, or link 1 when
- * the chat has no public username.
+ * Buttons, top to bottom: link 1 (if set), link 2 (if set), third button.
+ * The third button is the admin's own link (share_url) when set, named share_label or "🔗 Link".
+ * Otherwise it is the Share action (named share_label or "📤 Share"), which shares the chat's
+ * public link, or link 1 when the chat has no public username.
  * @returns {{text: string, mediaType: 'photo' | 'video' | null, mediaFileId: string | null, replyMarkup: object | null}}
  */
 export function buildWelcomePayload(dest, vars, { chatUsername = null } = {}) {
@@ -69,12 +69,18 @@ export function buildWelcomePayload(dest, vars, { chatUsername = null } = {}) {
   if (link1) rows.push([link1]);
   if (link2) rows.push([link2]);
 
-  const shareTarget = chatUsername ? `https://t.me/${chatUsername}` : (link1 ? link1.url : null);
-  if (shareTarget) {
-    rows.push([{
-      text: dest.share_label && dest.share_label.trim() !== '' ? dest.share_label.trim().slice(0, 40) : '📤 Share',
-      url: `https://t.me/share/url?url=${encodeURIComponent(shareTarget)}&text=${encodeURIComponent(dest.title ?? '')}`,
-    }]);
+  const shareLabel = dest.share_label && dest.share_label.trim() !== '' ? dest.share_label.trim().slice(0, 40) : null;
+  if (isSafeHttpsUrl(dest.share_url)) {
+    // Admin-set link for the third button.
+    rows.push([{ text: shareLabel ?? '🔗 Link', url: dest.share_url }]);
+  } else {
+    const shareTarget = chatUsername ? `https://t.me/${chatUsername}` : (link1 ? link1.url : null);
+    if (shareTarget) {
+      rows.push([{
+        text: shareLabel ?? '📤 Share',
+        url: `https://t.me/share/url?url=${encodeURIComponent(shareTarget)}&text=${encodeURIComponent(dest.title ?? '')}`,
+      }]);
+    }
   }
 
   const hasMedia = Boolean(dest.welcome_image_file_id);
@@ -183,7 +189,6 @@ export async function approveAfterDm({ api, logger, board, joinRequest, destinat
 
 export async function handleJoinRequest({
   db, api, logger, board, botKey = null, now = Date.now(),
-  schedule = (fn, ms) => setTimeout(fn, ms),
 }, joinRequest) {
   const chatId = String(joinRequest.chat?.id ?? '');
   const dest = await findActiveByChatId(db, board, chatId);
@@ -231,12 +236,15 @@ export async function handleJoinRequest({
     now: Date.now(),
   });
 
+  // Auto-accept: only after the welcome DM was delivered. If the DM failed, the request stays pending.
   let autoAccept = 'off';
-  if (result.status === 'sent' && await isAutoAcceptOn(db, board)) {
-    autoAccept = 'scheduled';
-    schedule(() => approveAfterDm({ api, logger, board, joinRequest, destinationId: dest.id }), AUTO_ACCEPT_DELAY_MS);
-  } else if (result.status !== 'sent') {
-    autoAccept = 'skipped_dm_failed';
+  if (await isAutoAcceptOn(db, board)) {
+    if (result.status === 'sent') {
+      const approved = await approveAfterDm({ api, logger, board, joinRequest, destinationId: dest.id });
+      autoAccept = approved ? 'approved' : 'approve_failed';
+    } else {
+      autoAccept = 'skipped_dm_failed';
+    }
   }
 
   logger.info('join request recorded', {
@@ -246,6 +254,7 @@ export async function handleJoinRequest({
     user_id: String(userId),
     dm_status: result.status,
     dm_reason: result.reason,
+    auto_accept: autoAccept,
   });
   return { outcome: 'recorded', dm: result };
 }
