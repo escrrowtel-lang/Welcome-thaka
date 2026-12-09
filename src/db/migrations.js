@@ -217,4 +217,20 @@ export const MIGRATIONS = [
     // Name of the Share button on the welcome message (default "📤 Share" when null).
     up: 'ALTER TABLE destinations ADD COLUMN share_label TEXT;',
   },
+  {
+    version: 8,
+    name: 'second_welcome_media',
+    // Optional second welcome media (photo or video). The first stays in destinations.welcome_*.
+    // When both exist, they are sent together as one album, then the text with buttons.
+    up: `
+      CREATE TABLE welcome_media_extra (
+        destination_id     INTEGER PRIMARY KEY REFERENCES destinations(id),
+        media_type         TEXT NOT NULL,
+        file_id            TEXT NOT NULL,
+        backup_chat_id     TEXT,
+        backup_message_id  INTEGER,
+        updated_at         INTEGER NOT NULL
+      );
+    `,
+  },
 ];

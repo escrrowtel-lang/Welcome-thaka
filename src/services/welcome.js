@@ -7,7 +7,9 @@
 import { DELIVERY_REASONS, classifyError } from '../telegram/errors.js';
 import { findActiveByChatId } from '../db/repositories/destinations.js';
 import { findJoinRequest, insertJoinRequestIfNew, setDmResult } from '../db/repositories/joinRequests.js';
+import { getExtraMedia } from '../db/repositories/welcomeMedia.js';
 import { truncate, isSafeHttpsUrl } from './validation.js';
+import { isAutoAcceptOn, AUTO_ACCEPT_DELAY_MS } from './autoAccept.js';
 
 export const DEFAULT_WELCOME_TEXT = [
   'Hello {first_name}!',
@@ -88,7 +90,7 @@ export function buildWelcomePayload(dest, vars, { chatUsername = null } = {}) {
  * Sends the welcome DM to the requester's private chat. Never throws.
  * @returns {Promise<{status: 'sent' | 'failed' | 'skipped', reason: string, error: string | null}>}
  */
-export async function sendWelcomeDm({ api, logger, dest, vars, userChatId, chatUsername = null }) {
+export async function sendWelcomeDm({ api, logger, dest, vars, userChatId, chatUsername = null, extraMedia = null }) {
   const payload = buildWelcomePayload(dest, vars, { chatUsername });
   const markup = payload.replyMarkup ? { reply_markup: payload.replyMarkup } : {};
 
@@ -96,31 +98,48 @@ export async function sendWelcomeDm({ api, logger, dest, vars, userChatId, chatU
     return { status: 'skipped', reason: 'no_private_chat', error: null };
   }
 
+  // Slot 1 is the destination's main media; slot 2 (extraMedia) is optional.
+  // Two media go as one album, because Telegram cannot attach buttons to an album.
+  // The text and buttons follow in their own message.
+  const primary = payload.mediaFileId ? { type: payload.mediaType, fileId: payload.mediaFileId } : extraMedia;
+  const second = payload.mediaFileId && extraMedia ? extraMedia : null;
+  const fatal = (reason) => reason === DELIVERY_REASONS.BLOCKED || reason === DELIVERY_REASONS.NETWORK
+    || reason === DELIVERY_REASONS.RATE_LIMITED || reason === DELIVERY_REASONS.CHAT_UNAVAILABLE;
+
   let usedFallback = false;
   try {
-    if (payload.mediaFileId) {
+    if (second) {
       try {
-        const method = payload.mediaType === 'video' ? 'sendVideo' : 'sendPhoto';
-        const field = payload.mediaType === 'video' ? 'video' : 'photo';
-        await api.call(method, {
+        await api.call('sendMediaGroup', {
           chat_id: userChatId,
-          [field]: payload.mediaFileId,
-          caption: truncate(payload.text, 1024),
-          ...markup,
+          media: [primary, second].map((m) => ({ type: m.type, media: m.fileId })),
         });
+        await api.call('sendMessage', { chat_id: userChatId, text: truncate(payload.text, 4096), ...markup });
         return { status: 'sent', reason: DELIVERY_REASONS.DELIVERED, error: null };
       } catch (err) {
         const c = classifyError(err);
-        // Retrying as text is pointless for these: the user is unreachable or we are throttled.
-        if (c.reason === DELIVERY_REASONS.BLOCKED || c.reason === DELIVERY_REASONS.NETWORK
-          || c.reason === DELIVERY_REASONS.RATE_LIMITED || c.reason === DELIVERY_REASONS.CHAT_UNAVAILABLE) {
-          throw err;
-        }
-        // Bad media reference: fall back to the text so the user still gets the message.
-        logger?.warn('welcome media failed; sending text fallback', {
-          destination_id: dest.id,
-          reason: c.reason,
+        if (fatal(c.reason)) throw err;
+        logger?.warn('welcome album failed; sending the first media alone', { destination_id: dest.id, reason: c.reason });
+        usedFallback = true;
+      }
+    }
+
+    if (primary) {
+      try {
+        const method = primary.type === 'video' ? 'sendVideo' : 'sendPhoto';
+        const field = primary.type === 'video' ? 'video' : 'photo';
+        await api.call(method, {
+          chat_id: userChatId,
+          [field]: primary.fileId,
+          caption: truncate(payload.text, 1024),
+          ...markup,
         });
+        return { status: 'sent', reason: usedFallback ? 'media_fallback' : DELIVERY_REASONS.DELIVERED, error: null };
+      } catch (err) {
+        const c = classifyError(err);
+        if (fatal(c.reason)) throw err;
+        // Bad media reference: fall back to the text so the user still gets the message.
+        logger?.warn('welcome media failed; sending text fallback', { destination_id: dest.id, reason: c.reason });
         usedFallback = true;
       }
     }
@@ -145,7 +164,27 @@ export async function sendWelcomeDm({ api, logger, dest, vars, userChatId, chatU
  * Handles one Telegram chat_join_request update.
  * Returns an outcome object for logging and tests.
  */
-export async function handleJoinRequest({ db, api, logger, board, botKey = null, now = Date.now() }, joinRequest) {
+/** Approves one join request. Logs and returns false if Telegram refuses (for example the user already left). */
+export async function approveAfterDm({ api, logger, board, joinRequest, destinationId }) {
+  try {
+    await api.call('approveChatJoinRequest', {
+      chat_id: joinRequest.chat.id,
+      user_id: joinRequest.from.id,
+    });
+    logger.info('join request approved after welcome DM', { board, destination_id: destinationId });
+    return true;
+  } catch (err) {
+    logger.warn('auto-accept failed; the request stays pending', {
+      board, destination_id: destinationId, reason: classifyError(err).reason,
+    });
+    return false;
+  }
+}
+
+export async function handleJoinRequest({
+  db, api, logger, board, botKey = null, now = Date.now(),
+  schedule = (fn, ms) => setTimeout(fn, ms),
+}, joinRequest) {
   const chatId = String(joinRequest.chat?.id ?? '');
   const dest = await findActiveByChatId(db, board, chatId);
   if (!dest) return { outcome: 'ignored', reason: 'unknown_chat' };
@@ -180,6 +219,7 @@ export async function handleJoinRequest({ db, api, logger, board, botKey = null,
     dest,
     vars,
     userChatId: joinRequest.user_chat_id ?? null,
+    extraMedia: await getExtraMedia(db, dest.id),
     chatUsername: joinRequest.chat?.username ?? null,
   });
 
@@ -190,6 +230,14 @@ export async function handleJoinRequest({ db, api, logger, board, botKey = null,
     error: result.error,
     now: Date.now(),
   });
+
+  let autoAccept = 'off';
+  if (result.status === 'sent' && await isAutoAcceptOn(db, board)) {
+    autoAccept = 'scheduled';
+    schedule(() => approveAfterDm({ api, logger, board, joinRequest, destinationId: dest.id }), AUTO_ACCEPT_DELAY_MS);
+  } else if (result.status !== 'sent') {
+    autoAccept = 'skipped_dm_failed';
+  }
 
   logger.info('join request recorded', {
     board,

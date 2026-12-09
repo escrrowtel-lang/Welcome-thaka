@@ -7,12 +7,13 @@ import { PLACEHOLDERS, DEFAULT_WELCOME_TEXT } from '../../services/welcome.js';
 const btn = (text, data) => ({ text, callback_data: data });
 
 export const keyboards = {
-  mainMenu: () => ({
+  mainMenu: (autoAcceptOn = false) => ({
     inline_keyboard: [
       [btn('📊 Statistics', 'stats'), btn('🧾 Recent requests', 'hist')],
       [btn('🧩 Destinations', 'dests'), btn('➕ Add destination', 'add')],
       [btn('📣 Broadcast', 'bc'), btn('ℹ️ Status & setup', 'help')],
       [btn('👋 Start message', 'start')],
+      [btn(autoAcceptOn ? '✅ Auto-accept: ON (tap to turn off)' : '⬜ Auto-accept: OFF (tap to turn on)', 'acc')],
       [btn('👥 Admins', 'admins')],
     ],
   }),
@@ -43,9 +44,10 @@ export const keyboards = {
   destinationDetail: (dest) => ({
     inline_keyboard: [
       [btn(dest.enabled ? '⏸ Disable' : '▶️ Enable', `d:${dest.id}:${dest.enabled ? 'off' : 'on'}`)],
-      [btn('✏️ Welcome text', `d:${dest.id}:txt`), btn('🖼 Welcome image', `d:${dest.id}:img`)],
+      [btn('✏️ Welcome text', `d:${dest.id}:txt`), btn('🖼 Media 1', `d:${dest.id}:img`), btn('🖼 Media 2', `d:${dest.id}:img2`)],
       [btn('🔘 Buttons', `d:${dest.id}:btns`), btn('👀 Preview DM', `d:${dest.id}:prev`)],
-      [btn('🗑 Clear image', `d:${dest.id}:noimg`), btn('📊 Stats', `d:${dest.id}:stats`)],
+      [btn('🗑 Clear media 1', `d:${dest.id}:noimg`), btn('🗑 Clear media 2', `d:${dest.id}:img2rm`)],
+      [btn('📊 Stats', `d:${dest.id}:stats`)],
       [btn('🗄 Remove (archive)', `d:${dest.id}:rm`)],
       [btn('⬅️ Destinations', 'dests'), btn('⬅️ Main menu', 'menu')],
     ],
@@ -121,7 +123,8 @@ export const texts = {
       `Chat ID: ${dest.chat_id}`,
       `Username: ${dest.username ? '@' + dest.username : 'none'}`,
       `Status: ${dest.enabled ? 'enabled' : 'disabled'}`,
-      `Welcome media: ${media}`,
+      `Welcome media 1: ${media}`,
+      `Welcome media 2: ${dest.extra_media ? (dest.extra_media.type === 'video' ? 'video' : 'photo') + (dest.extra_media.backupMessageId ? ' (backed up)' : ' (no backup)') : 'none'}${dest.extra_media && !media.startsWith('none') ? ' · sent as one album with media 1' : ''}`,
       `Button 1 (link): ${link1}`,
       `Button 2 (link): ${link2}`,
       `Button 3 (Share): ${dest.share_label && dest.share_label.trim() ? dest.share_label : '📤 Share'} (always last, when a target exists)`,
@@ -152,7 +155,7 @@ export const texts = {
     'Do not say the request is approved here: it is pending until an administrator approves it in Telegram.',
   ].join('\n'),
 
-  promptImage: (dest) => `Send a photo or a video to use as the welcome message media for ${dest.title}. Send /cancel to stop.`,
+  promptImage: (dest, slot = 1) => `Send a photo or a video for welcome media ${slot} of ${dest.title}. ${slot === 2 ? 'Media 1 ke saath dono ek album mein jaayenge, text aur buttons uske baad.' : 'Ek hi media ho to usme text aur buttons dikhenge.'} Send /cancel to stop.`,
 
   buttonsMenu: (dest) => [
     `Buttons · ${dest.title}`,

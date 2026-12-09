@@ -23,6 +23,8 @@ import { currentSchemaVersion } from '../../db/database.js';
 import { getStartMessage, setStartMessage, resetStartMessage, renderStartMessage, DEFAULT_START_TEXT } from '../../services/startMessage.js';
 import { buildTemplateVars, sendWelcomeDm } from '../../services/welcome.js';
 import { storeWelcomeMedia, welcomeMediaFromMessage, clearWelcomeImage, largestPhotoFileId } from '../../services/media.js';
+import { getExtraMedia } from '../../db/repositories/welcomeMedia.js';
+import { isAutoAcceptOn, setAutoAccept } from '../../services/autoAccept.js';
 import {
   LIMITS,
   UserInputError,
@@ -46,12 +48,14 @@ export function createAdminHandlers({ db, board, api, logger, config, runner, ad
       ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
     });
 
-  const showMenu = (chatId) => send(chatId, texts.mainMenu(board, runner.isRunning()), keyboards.mainMenu());
+  const showMenu = async (chatId) => send(chatId, texts.mainMenu(board, runner.isRunning()),
+    keyboards.mainMenu(await isAutoAcceptOn(db, board)));
 
   async function showDestination(chatId, id) {
     const dest = await getActiveById(db, board, id);
     if (!dest) return send(chatId, 'That destination no longer exists.', keyboards.backToMenu());
     const stats = await buildDestinationStats(db, board, dest.id, now());
+    dest.extra_media = await getExtraMedia(db, dest.id);
     return send(chatId, texts.destinationDetail(dest, stats), keyboards.destinationDetail(dest));
   }
 
@@ -151,12 +155,13 @@ export function createAdminHandlers({ db, board, api, logger, config, runner, ad
       if (!media) {
         return send(chatId, 'Please send a photo or a video (not a file). Send /cancel to stop.', keyboards.cancelInput());
       }
+      const slot = state.slot === 2 ? 2 : 1;
       const result = await storeWelcomeMedia({
-        db, api, logger, destinationId: dest.id, media, now: now(),
+        db, api, logger, destinationId: dest.id, media, slot, now: now(),
         backupChannelId: await getBackupChannel(db, config),
       });
       adminState.clear(adminId);
-      const kind = media.type === 'video' ? 'Welcome video' : 'Welcome image';
+      const kind = `${media.type === 'video' ? 'Welcome video' : 'Welcome image'} ${slot === 2 ? '(2nd)' : '(1st)'}`;
       await send(chatId, result.backedUp
         ? `${kind} saved and copied to the backup channel.`
         : result.error ?? `${kind} saved.`);
@@ -284,10 +289,16 @@ export function createAdminHandlers({ db, board, api, logger, config, runner, ad
         adminState.set(adminId, { kind: 'dest_text', destId: id });
         return send(chatId, texts.promptText(dest), keyboards.cancelInput());
       case 'img':
-        adminState.set(adminId, { kind: 'dest_image', destId: id });
+        adminState.set(adminId, { kind: 'dest_image', destId: id, slot: 1 });
         return send(chatId, texts.promptImage(dest), keyboards.cancelInput());
+      case 'img2':
+        adminState.set(adminId, { kind: 'dest_image', destId: id, slot: 2 });
+        return send(chatId, texts.promptImage(dest, 2), keyboards.cancelInput());
       case 'noimg':
-        await clearWelcomeImage({ db, destinationId: id, now: now() });
+        await clearWelcomeImage({ db, destinationId: id, slot: 1, now: now() });
+        return showDestination(chatId, id);
+      case 'img2rm':
+        await clearWelcomeImage({ db, destinationId: id, slot: 2, now: now() });
         return showDestination(chatId, id);
       case 'btns':
       case 'link':
@@ -313,6 +324,7 @@ export function createAdminHandlers({ db, board, api, logger, config, runner, ad
         // Sends the preview to the admin's own private chat.
         const result = await sendWelcomeDm({
           api, logger, dest, vars, userChatId: chatId, chatUsername: dest.username ?? null,
+          extraMedia: await getExtraMedia(db, dest.id),
         });
         return send(chatId,
           result.status === 'sent' ? 'Preview sent above.' : `Preview could not be sent (${result.reason}).`,
@@ -352,6 +364,13 @@ export function createAdminHandlers({ db, board, api, logger, config, runner, ad
         return showMenu(chatId);
       case 'stats':
         return send(chatId, texts.stats(await buildStats(db, board, now())), keyboards.backToMenu());
+      case 'acc': {
+        // Auto-accept: approve each join request 10 seconds after its welcome DM was delivered.
+        const on = await isAutoAcceptOn(db, board);
+        await setAutoAccept(db, board, !on);
+        logger.info('auto-accept toggled', { board, on: !on });
+        return showMenu(chatId);
+      }
       case 'hist':
         return send(chatId, texts.history(await recentJoinRequests(db, board, { limit: 15 })), keyboards.backToMenu());
       case 'dests': {

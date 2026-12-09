@@ -7,6 +7,7 @@
 // told the backup did not happen.
 
 import { updateDestination } from '../db/repositories/destinations.js';
+import { setExtraMedia, clearExtraMedia } from '../db/repositories/welcomeMedia.js';
 import { classifyError } from '../telegram/errors.js';
 
 /** Returns the largest photo size's file_id from a Telegram photo array. */
@@ -30,9 +31,10 @@ export function welcomeMediaFromMessage(msg) {
 }
 
 /**
+ * Stores media in slot 1 (the destination's main welcome media) or slot 2 (the optional second one).
  * @returns {Promise<{ok: boolean, backedUp: boolean, error: string | null, destination: object}>}
  */
-export async function storeWelcomeMedia({ db, api, logger, backupChannelId = null, destinationId, media, now = Date.now() }) {
+export async function storeWelcomeMedia({ db, api, logger, backupChannelId = null, destinationId, media, slot = 1, now = Date.now() }) {
   let backupChatId = null;
   let backupMessageId = null;
   let error = null;
@@ -54,12 +56,20 @@ export async function storeWelcomeMedia({ db, api, logger, backupChannelId = nul
     }
   }
 
-  const destination = await updateDestination(db, destinationId, {
-    welcome_media_type: media.type,
-    welcome_image_file_id: photoFileId,
-    welcome_image_backup_chat_id: backupChatId,
-    welcome_image_backup_message_id: backupMessageId,
-  }, now);
+  let destination;
+  if (slot === 2) {
+    await setExtraMedia(db, destinationId, {
+      type: media.type, fileId: photoFileId, backupChatId, backupMessageId, now,
+    });
+    destination = await updateDestination(db, destinationId, {}, now);
+  } else {
+    destination = await updateDestination(db, destinationId, {
+      welcome_media_type: media.type,
+      welcome_image_file_id: photoFileId,
+      welcome_image_backup_chat_id: backupChatId,
+      welcome_image_backup_message_id: backupMessageId,
+    }, now);
+  }
 
   return { ok: true, backedUp: backupMessageId !== null, error, destination };
 }
@@ -69,8 +79,12 @@ export function storeWelcomeImage(args) {
   return storeWelcomeMedia({ ...args, media: { type: 'photo', fileId: args.photoFileId } });
 }
 
-/** Clears the image reference. The backup copy, if any, is left in place. */
-export async function clearWelcomeImage({ db, destinationId, now = Date.now() }) {
+/** Clears a welcome media slot (1 or 2). The backup copy, if any, is left in place. */
+export async function clearWelcomeImage({ db, destinationId, slot = 1, now = Date.now() }) {
+  if (slot === 2) {
+    await clearExtraMedia(db, destinationId);
+    return updateDestination(db, destinationId, {}, now);
+  }
   return updateDestination(db, destinationId, {
     welcome_media_type: 'photo',
     welcome_image_file_id: null,

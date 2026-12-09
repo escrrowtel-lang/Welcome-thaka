@@ -19,10 +19,15 @@ function walk(dir, out = []) {
   return out;
 }
 
-test('source never calls approveChatJoinRequest or declineChatJoinRequest', async () => {
+test('join requests: decline is never called; approve only in the auto-accept path', async () => {
+  // Auto-accept is an admin-enabled option (per board, off by default). It approves only
+  // after the welcome DM was delivered and the delay has passed, from approveAfterDm.
   for (const file of walk(path.join(root, 'src'))) {
     const text = readFileSync(file, 'utf8');
-    assert.ok(!/approveChatJoinRequest|declineChatJoinRequest/.test(text), `forbidden call found in ${file}`);
+    assert.ok(!/declineChatJoinRequest/.test(text), `decline call found in ${file}`);
+    if (/approveChatJoinRequest/.test(text)) {
+      assert.ok(file.endsWith(path.join('services', 'welcome.js')), `approve call outside the auto-accept path: ${file}`);
+    }
   }
 });
 
