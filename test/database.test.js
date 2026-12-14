@@ -26,6 +26,35 @@ test('re-running migrations preserves existing records', () => {
   assert.equal(row.title, 'Keep me');
 });
 
+test('migration 5 backfills bot_users from join requests whose DM was already delivered', () => {
+  const db = openDatabase(':memory:');
+  currentSchemaVersion(db); // creates schema_migrations
+  // Bring the db to v4 by hand (as if it pre-dated migration 5), then insert
+  // history from before this feature existed: a destination and two
+  // successfully-delivered join requests for the same user, plus one failed one.
+  for (const m of MIGRATIONS.filter((x) => x.version <= 4)) {
+    db.exec('BEGIN IMMEDIATE');
+    db.exec(m.up);
+    db.prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)').run(m.version, m.name, 1);
+    db.exec('COMMIT');
+  }
+  db.exec(`INSERT INTO destinations (chat_id, title, enabled, archived, created_at, updated_at)
+           VALUES ('-100777', 'Old Group', 1, 0, 1, 1)`);
+  const destId = db.prepare('SELECT id FROM destinations').get().id;
+  const insertJr = db.prepare(`
+    INSERT INTO join_requests (destination_id, user_id, username, requested_at, dm_status, dm_attempted_at, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)`);
+  insertJr.run(destId, '555', 'ada', 100, 'sent', 150, 100);
+  insertJr.run(destId, '555', 'ada', 200, 'sent', 260, 200); // same user, later DM: last_seen should use this
+  insertJr.run(destId, '666', 'blocked_user', 300, 'failed', 310, 300); // never delivered: must not appear
+
+  const result = migrate(db, { databasePath: null, now: 9999 });
+  assert.deepEqual(result.applied, [5]);
+
+  const rows = db.prepare('SELECT user_id, username, first_seen_at, last_seen_at FROM bot_users ORDER BY user_id').all();
+  assert.deepEqual(rows.map((r) => ({ ...r })), [{ user_id: '555', username: 'ada', first_seen_at: 150, last_seen_at: 260 }]);
+});
+
 test('a file-backed database gets a backup before a real migration runs', () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'wt-db-'));
   const file = path.join(dir, 'bot.sqlite');
@@ -67,7 +96,7 @@ test('a v1 database upgrades to v2 keeping old processed updates and join reques
               VALUES (?, '42', 1000, 'sent', 1)`).run(d.id);
 
   const result = migrate(db, { databasePath: file, now: 5 });
-  assert.deepEqual(result.applied, [2, 3, 4]);
+  assert.deepEqual(result.applied, [2, 3, 4, 5]);
   assert.ok(result.backupPath && existsSync(result.backupPath), 'backup written before upgrade');
 
   const processed = db.prepare("SELECT bot_key, update_id FROM processed_updates_by_bot").all();

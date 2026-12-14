@@ -159,4 +159,20 @@ export const MIGRATIONS = [
         WHERE next_retry_at IS NOT NULL;
     `,
   },
+  {
+    version: 5,
+    name: 'broadcast_includes_join_request_dms',
+    // Additive only. From now on, a user whose welcome DM is actually
+    // delivered (join-request flow) is added to bot_users, same as someone
+    // who messaged the bot directly, so broadcasts reach them too. This
+    // backfills everyone that was already true for, from existing history.
+    up: `
+      INSERT INTO bot_users (user_id, username, first_seen_at, last_seen_at, blocked_at)
+      SELECT jr.user_id, jr.username, MIN(jr.dm_attempted_at), MAX(jr.dm_attempted_at), NULL
+      FROM join_requests jr
+      WHERE jr.dm_status = 'sent' AND jr.dm_attempted_at IS NOT NULL
+      GROUP BY jr.user_id
+      ON CONFLICT (user_id) DO NOTHING;
+    `,
+  },
 ];

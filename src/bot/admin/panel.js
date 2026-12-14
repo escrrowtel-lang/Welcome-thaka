@@ -175,7 +175,7 @@ export const texts = {
   promptBroadcast: () => [
     'Send the broadcast as a text message, or as a photo with a caption.',
     'You will see a preview and must confirm before anything is sent.',
-    'Only users who have messaged this bot privately will receive it.',
+    'Recipients: anyone who has messaged this bot directly, plus anyone whose welcome DM after a join request was actually delivered.',
   ].join('\n'),
 
   broadcastPreview: (b, recipients) => [

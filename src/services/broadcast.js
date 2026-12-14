@@ -1,7 +1,9 @@
-// Broadcast execution. Only one broadcast runs at a time. Recipients are users
-// who have messaged the bot privately (bot_users), so the bot never messages
-// arbitrary IDs. Sends are paced by BROADCAST_PER_SECOND and retried once after
-// a 429 response. Users who have blocked the bot are marked and skipped later.
+// Broadcast execution. Only one broadcast runs at a time. Recipients come from
+// bot_users: anyone who has messaged the bot directly, or whose welcome DM was
+// actually delivered after a join request (see services/welcome.js) — so the
+// bot never messages arbitrary IDs. Sends are paced by BROADCAST_PER_SECOND and
+// retried once after a 429 response. Users who have blocked the bot are marked
+// and skipped later.
 
 import { classifyError, DELIVERY_REASONS } from '../telegram/errors.js';
 import {

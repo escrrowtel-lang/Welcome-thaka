@@ -1,4 +1,7 @@
-// Users who have messaged the bot privately (broadcast recipients).
+// Broadcast recipients: users who messaged the bot directly, plus users whose
+// welcome DM was actually delivered after a join request (see services/welcome.js).
+// Telegram only lets the bot message someone it has an open chat with, so this
+// table is the whole "can we still reach them" picture, not just /start users.
 
 export function upsertBotUser(db, { userId, username = null, now = Date.now() }) {
   db.prepare(`

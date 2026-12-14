@@ -4,6 +4,7 @@ import { memoryDb, fakeApi, apiError, silentLogger, NOW } from './helpers.js';
 import { handleJoinRequest } from '../src/services/welcome.js';
 import { createDestination, updateDestination, archiveDestination } from '../src/db/repositories/destinations.js';
 import { countRequests } from '../src/db/repositories/joinRequests.js';
+import { countRecipients, recipientBatch } from '../src/db/repositories/users.js';
 import { DELIVERY_REASONS } from '../src/telegram/errors.js';
 
 const CHAT_ID = -1001000000001;
@@ -160,4 +161,26 @@ test('counts per destination are kept separately', async () => {
   await handleJoinRequest(ctx, joinRequest({ chat: { id: -1002, title: 'Second' }, date: reqDate + 1 }));
   assert.equal(countRequests(db, { from: 0, to: Infinity, destinationId: second.id }).requests, 1);
   assert.equal(countRequests(db, { from: 0, to: Infinity }).requests, 2);
+});
+
+test('a user whose welcome DM is delivered becomes a broadcast recipient', async () => {
+  const { db } = setup();
+  const api = fakeApi();
+  await handleJoinRequest({ db, api, logger: silentLogger, now: NOW }, joinRequest());
+  assert.equal(countRecipients(db), 1);
+  assert.deepEqual(recipientBatch(db, { limit: 10 }), ['555']);
+});
+
+test('a user whose welcome DM fails is not added as a broadcast recipient', async () => {
+  const { db } = setup();
+  const api = fakeApi({ sendMessage: apiError('sendMessage', 403, 'Forbidden: bot was blocked by the user') });
+  await handleJoinRequest({ db, api, logger: silentLogger, now: NOW }, joinRequest());
+  assert.equal(countRecipients(db), 0);
+});
+
+test('a user with no private-chat id to DM (skipped) is not added as a broadcast recipient', async () => {
+  const { db } = setup();
+  const api = fakeApi();
+  await handleJoinRequest({ db, api, logger: silentLogger, now: NOW }, joinRequest({ user_chat_id: null }));
+  assert.equal(countRecipients(db), 0);
 });

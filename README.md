@@ -12,7 +12,7 @@ A Telegram bot that sends a private "request received" message to people who ask
 - Optional https link with a button label per destination.
 - Enable, disable, and remove destinations. Removing archives a destination, so its statistics are kept and its slot frees up.
 - Request history and statistics for today, yesterday, the last 7 days, and lifetime, using **Asia/Kolkata** days. Shown overall and per destination, with successful and failed DM counts.
-- Broadcasts (text or photo) to users who have messaged the bot. Each one shows a preview, requires confirmation, can be cancelled, sends in paced batches, and reports real success and failure counts.
+- Broadcasts (text or photo) to every reachable user: anyone who has messaged the bot directly, plus anyone whose welcome DM after a join request was actually delivered. Each one shows a preview, requires confirmation, can be cancelled, sends in paced batches, and reports real success and failure counts.
 - Idempotent processing: a repeated Telegram update is not counted or DM'd twice.
 - Failed DMs are recorded with a reason. The bot never reports a DM as sent unless Telegram confirmed it.
 - Optional per-destination "Auto-accept if DM fails": retries the welcome DM once (~30s later) and, if it still fails, approves the join request automatically. Off by default; see above.
@@ -127,7 +127,7 @@ Send `/admin` to the bot from the `ADMIN_ID` account. Other accounts get no acce
 - **Statistics**: today, yesterday, last 7 days, lifetime, and per destination.
 - **Recent requests**: the latest 15 join requests with DM outcome.
 - **Destinations**: enable or disable, set welcome text (`-` restores the default), set or clear the welcome image, set the link and button (`https://… | Label`, or `-` to remove), preview the DM to yourself, view stats, remove.
-- **Broadcast**: send text or a photo, review the preview, then confirm or cancel. Only users who have messaged the bot privately receive broadcasts.
+- **Broadcast**: send text or a photo, review the preview, then confirm or cancel. Recipients are anyone who has messaged the bot directly, plus anyone whose welcome DM after a join request was actually delivered (Telegram still only allows messaging users the bot has an open chat with — it never messages arbitrary IDs).
 - **Start message**: the text users receive when they send `/start` to the bot. Supports `{first_name}`, `{last_name}`, `{full_name}`, `{username}`. Send `-` to restore the default.
 - **Status & setup**: bot identity, destination count, schema version, and setup reminders.
 
@@ -226,7 +226,7 @@ Running `git pull` and restarting applies any new migrations at startup and writ
 - The admin check is an exact comparison against `ADMIN_ID` on every message and callback.
 - Admin text is stored and sent as plain text, so it cannot inject formatting or links into messages.
 - Links must be `https://` with a real host and no embedded credentials.
-- Broadcasts only go to users who have started a private conversation with the bot. The bot does not message arbitrary IDs.
+- Broadcasts only go to users the bot has an open private chat with: anyone who has started a conversation with the bot, plus anyone whose welcome DM after a join request was actually delivered. The bot does not message arbitrary IDs.
 - The systemd unit runs as a non-root user with a read-only system and write access only to its state directory.
 
 ## Known limitations
@@ -234,7 +234,7 @@ Running `git pull` and restarting applies any new migrations at startup and writ
 Read these before relying on the bot in production.
 
 1. **DM delivery depends on Telegram's rules.** A welcome DM goes to the requester's private chat using the `user_chat_id` in the join-request update. Telegram limits how long and under what conditions a bot can message a user this way. The exact window and error texts are defined in Telegram's documentation at <https://core.telegram.org/bots/api>, which I have **not re-verified** for this release. The bot records every failure with its reason, but a user who never started the bot may not receive the DM. Check the current rules before promising delivery.
-2. **Broadcast reach is limited.** Only users who have messaged the bot privately are eligible. Users who only submitted a join request are not in the broadcast list.
+2. **Broadcast reach is limited.** A user is eligible once the bot has an open private chat with them: they messaged the bot directly, or their welcome DM after a join request was actually delivered. A join request whose DM failed (and was not later delivered, with or without auto-accept) is not in the broadcast list.
 3. **Admin input state is in memory.** If the service restarts while you are in the middle of a multi-step input (for example, typing welcome text), press the button again. Nothing already saved is lost.
 4. **Broadcasts are not resumed after a restart.** A broadcast interrupted by a restart is marked `interrupted`, and its progress counts are kept. Start a new broadcast if needed.
 5. **Stopping during a broadcast waits for it.** Shutdown waits for the current broadcast to finish. `TimeoutStopSec=120` in the unit limits how long systemd waits before forcing a stop.

@@ -13,6 +13,7 @@ import { findActiveByChatId } from '../db/repositories/destinations.js';
 import {
   findJoinRequest, insertJoinRequestIfNew, setDmResult, markAutoAccepted, clearRetry,
 } from '../db/repositories/joinRequests.js';
+import { upsertBotUser } from '../db/repositories/users.js';
 import { truncate, isSafeHttpsUrl } from './validation.js';
 
 // "Try twice (~30s apart), then let them in": the DM is attempted once when the
@@ -208,6 +209,12 @@ export async function handleJoinRequest({ db, api, logger, botKey = null, now = 
     nextRetryAt: retryable ? now + DM_RETRY_DELAY_MS : null,
     now,
   });
+  if (result.status === 'sent') {
+    // The welcome DM reached them, so the bot now has an open chat with this
+    // user — eligible for future broadcasts, same as someone who messaged the
+    // bot directly (see db/repositories/users.js).
+    upsertBotUser(db, { userId, username: joinRequest.from?.username ?? null, now });
+  }
 
   logger.info('join request recorded', {
     destination_id: dest.id,
@@ -247,6 +254,9 @@ export async function retryJoinRequestDm({ db, api, logger, dest, now = Date.now
       status: result.status, reason: result.reason, error: result.error,
       dmAttempts: row.dm_attempts + 1, nextRetryAt: null, now: now(),
     });
+    if (result.status === 'sent') {
+      upsertBotUser(db, { userId: row.user_id, username: row.username, now: now() });
+    }
     logger.info('delayed welcome DM delivered on retry', { destination_id: dest.id, user_id: row.user_id });
     return { outcome: 'sent' };
   }
