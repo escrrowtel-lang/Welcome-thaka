@@ -28,6 +28,7 @@ const EDITABLE = new Set([
   'welcome_media_type',
   'button2_label',
   'button2_url',
+  'auto_accept_on_dm_failure',
 ]);
 
 export function getById(db, id) {
@@ -74,7 +75,7 @@ export function updateDestination(db, id, fields, now = Date.now()) {
   }
   if (keys.length === 0) return getById(db, id);
   const assignments = keys.map((k) => `${k} = ?`).join(', ');
-  const values = keys.map((k) => (k === 'enabled' ? (fields[k] ? 1 : 0) : fields[k]));
+  const values = keys.map((k) => (k === 'enabled' || k === 'auto_accept_on_dm_failure' ? (fields[k] ? 1 : 0) : fields[k]));
   db.prepare(`UPDATE destinations SET ${assignments}, updated_at = ? WHERE id = ? AND archived = 0`)
     .run(...values, now, id);
   return getById(db, id);

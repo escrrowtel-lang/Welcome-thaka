@@ -2,7 +2,7 @@
 // values are kept well under Telegram's 64-byte limit.
 
 import { formatKolkata } from '../../time.js';
-import { PLACEHOLDERS, DEFAULT_WELCOME_TEXT } from '../../services/welcome.js';
+import { PLACEHOLDERS, DEFAULT_WELCOME_TEXT, DM_RETRY_DELAY_MS, MAX_DM_ATTEMPTS } from '../../services/welcome.js';
 
 const btn = (text, data) => ({ text, callback_data: data });
 
@@ -32,6 +32,9 @@ export const keyboards = {
       [btn('✏️ Welcome text', `d:${dest.id}:txt`), btn('🖼 Welcome image', `d:${dest.id}:img`)],
       [btn('🔗 Link & button', `d:${dest.id}:link`), btn('👀 Preview DM', `d:${dest.id}:prev`)],
       [btn('🗑 Clear image', `d:${dest.id}:noimg`), btn('📊 Stats', `d:${dest.id}:stats`)],
+      [btn(dest.auto_accept_on_dm_failure
+        ? '🔕 Auto-accept if DM fails: ON'
+        : '🔔 Auto-accept if DM fails: OFF', `d:${dest.id}:${dest.auto_accept_on_dm_failure ? 'aa0' : 'aa1'}`)],
       [btn('🗄 Remove (archive)', `d:${dest.id}:rm`)],
       [btn('⬅️ Destinations', 'dests'), btn('⬅️ Main menu', 'menu')],
     ],
@@ -57,12 +60,12 @@ export const texts = {
   mainMenu: (runningBroadcast) => [
     'Admin panel',
     '',
-    'Each destination (group or channel, up to 5) gets a "request received" DM when someone asks to join. Requests are never approved or declined by the bot.',
+    'Each destination (group or channel, up to 5) gets a "request received" DM when someone asks to join. Requests are never declined by the bot, and are approved only by an admin in Telegram — unless a destination has "Auto-accept if DM fails" turned on, in which case a request whose DM still cannot be delivered after a retry is approved automatically.',
     runningBroadcast ? '\nA broadcast is currently sending.' : '',
   ].join('\n').trim(),
 
   stats: (s) => {
-    const line = (label, w) => `${label}: ${w.requests} requests (DM sent ${w.dmSent}, failed ${w.dmFailed})`;
+    const line = (label, w) => `${label}: ${w.requests} requests (DM sent ${w.dmSent}, failed ${w.dmFailed}${w.autoAccepted ? `, auto-accepted ${w.autoAccepted}` : ''})`;
     const lines = [
       'Statistics (Asia/Kolkata days)',
       '',
@@ -76,7 +79,7 @@ export const texts = {
     if (s.destinations.length === 0) lines.push('No active destinations.');
     for (const d of s.destinations) {
       const w = d.stats.lifetime;
-      lines.push(`• ${d.title}${d.enabled ? '' : ' (disabled)'}: ${w.requests} requests, DM sent ${w.dmSent}, failed ${w.dmFailed}`);
+      lines.push(`• ${d.title}${d.enabled ? '' : ' (disabled)'}: ${w.requests} requests, DM sent ${w.dmSent}, failed ${w.dmFailed}${w.autoAccepted ? `, auto-accepted ${w.autoAccepted}` : ''}`);
     }
     return lines.join('\n');
   },
@@ -89,7 +92,8 @@ export const texts = {
       const dm = r.dm_status === 'sent' ? 'DM sent'
         : r.dm_status === 'failed' ? `DM failed (${r.dm_reason})`
           : r.dm_status === 'skipped' ? `DM skipped (${r.dm_reason})` : 'DM pending';
-      lines.push(`${formatKolkata(r.requested_at)} · ${r.destination_title} · ${who} · ${dm}`);
+      const autoAccepted = r.auto_accepted_at ? ', auto-accepted' : '';
+      lines.push(`${formatKolkata(r.requested_at)} · ${r.destination_title} · ${who} · ${dm}${autoAccepted}`);
     }
     return lines.join('\n');
   },
@@ -109,6 +113,7 @@ export const texts = {
       `Button 1 (link): ${link1}`,
       `Button 2 (link): ${link2}`,
       'Button 3: Share (always last, when a target exists)',
+      `Auto-accept if DM fails: ${dest.auto_accept_on_dm_failure ? 'on' : 'off'}${dest.auto_accept_on_dm_failure ? ` (after ${MAX_DM_ATTEMPTS} delivery attempts, ~${Math.round(DM_RETRY_DELAY_MS / 1000)}s apart)` : ''}`,
       '',
       'Welcome text:',
       dest.welcome_text && dest.welcome_text.trim() ? dest.welcome_text : `(default) ${DEFAULT_WELCOME_TEXT}`,
@@ -118,14 +123,17 @@ export const texts = {
     ].join('\n');
   },
 
-  destinationStats: (dest, stats) => [
-    `${dest.title} · statistics`,
-    '',
-    `Today: ${stats.today.requests} requests (DM sent ${stats.today.dmSent}, failed ${stats.today.dmFailed})`,
-    `Yesterday: ${stats.yesterday.requests} requests (DM sent ${stats.yesterday.dmSent}, failed ${stats.yesterday.dmFailed})`,
-    `Last 7 days: ${stats.last7.requests} requests (DM sent ${stats.last7.dmSent}, failed ${stats.last7.dmFailed})`,
-    `Lifetime: ${stats.lifetime.requests} requests (DM sent ${stats.lifetime.dmSent}, failed ${stats.lifetime.dmFailed})`,
-  ].join('\n'),
+  destinationStats: (dest, stats) => {
+    const line = (label, w) => `${label}: ${w.requests} requests (DM sent ${w.dmSent}, failed ${w.dmFailed}${w.autoAccepted ? `, auto-accepted ${w.autoAccepted}` : ''})`;
+    return [
+      `${dest.title} · statistics`,
+      '',
+      line('Today', stats.today),
+      line('Yesterday', stats.yesterday),
+      line('Last 7 days', stats.last7),
+      line('Lifetime', stats.lifetime),
+    ].join('\n');
+  },
 
   placeholders: () => PLACEHOLDERS.map((p) => `{${p}}`).join(' '),
 
@@ -190,7 +198,7 @@ export const texts = {
     '3. Turn on "Request admin approval" on the invite link you share. Join requests only exist when that setting is on.',
     '4. Add the chat here with "Add destination".',
     '',
-    'The bot never approves or declines requests. Approve them yourself in Telegram.',
+    'The bot never declines requests, and approves them itself only for a destination where you turned on "Auto-accept if DM fails" (per-destination button) — otherwise approve them yourself in Telegram.',
     'Telegram only lets the bot message a user who has started it, or within the window Telegram allows for join requests. Failed DMs are shown in statistics.',
     '',
     `Placeholders for welcome text: ${PLACEHOLDERS.map((p) => `{${p}}`).join(' ')}`,

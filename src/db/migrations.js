@@ -137,4 +137,26 @@ export const MIGRATIONS = [
       ALTER TABLE destinations ADD COLUMN button2_url TEXT;
     `,
   },
+  {
+    version: 4,
+    name: 'auto_accept_on_dm_failure',
+    // Additive only. Opt-in per destination (default off): existing destinations
+    // keep today's behaviour (never auto-approved) unless an admin turns this on.
+    // When on, a request whose welcome DM still cannot be delivered after a retry
+    // is approved automatically so the user is not stuck outside the chat.
+    up: `
+      ALTER TABLE destinations ADD COLUMN auto_accept_on_dm_failure INTEGER NOT NULL DEFAULT 0
+        CHECK (auto_accept_on_dm_failure IN (0, 1));
+
+      -- Needed to retry the DM later and, if it still fails, to approve the request.
+      ALTER TABLE join_requests ADD COLUMN user_chat_id TEXT;
+      ALTER TABLE join_requests ADD COLUMN first_name TEXT;
+      ALTER TABLE join_requests ADD COLUMN last_name TEXT;
+      ALTER TABLE join_requests ADD COLUMN dm_attempts INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE join_requests ADD COLUMN next_retry_at INTEGER;
+      ALTER TABLE join_requests ADD COLUMN auto_accepted_at INTEGER;
+      CREATE INDEX join_requests_next_retry ON join_requests (next_retry_at)
+        WHERE next_retry_at IS NOT NULL;
+    `,
+  },
 ];

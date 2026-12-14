@@ -1,13 +1,25 @@
 // Join-request handling: records the request as PENDING and sends a welcome DM.
 //
-// This module never approves, declines, or otherwise changes a join request.
-// The DM says the request was received and is pending. A DM's delivery result
-// is stored only after Telegram confirms the API call succeeded.
+// By default this module never approves, declines, or otherwise changes a join
+// request: the DM says the request was received and is pending, and a DM's
+// delivery result is stored only after Telegram confirms the API call
+// succeeded. A destination may opt in (auto_accept_on_dm_failure) to having a
+// request approved automatically once its welcome DM still cannot be
+// delivered after one retry — see retryJoinRequestDm and
+// services/joinRequestRetry.js for the retry/approval path.
 
 import { DELIVERY_REASONS, classifyError } from '../telegram/errors.js';
 import { findActiveByChatId } from '../db/repositories/destinations.js';
-import { findJoinRequest, insertJoinRequestIfNew, setDmResult } from '../db/repositories/joinRequests.js';
+import {
+  findJoinRequest, insertJoinRequestIfNew, setDmResult, markAutoAccepted, clearRetry,
+} from '../db/repositories/joinRequests.js';
 import { truncate, isSafeHttpsUrl } from './validation.js';
+
+// "Try twice (~30s apart), then let them in": the DM is attempted once when the
+// request arrives and, for destinations that opted in, once more after this
+// delay; if that retry also fails the request is approved automatically.
+export const DM_RETRY_DELAY_MS = 30_000;
+export const MAX_DM_ATTEMPTS = 2;
 
 export const DEFAULT_WELCOME_TEXT = [
   'Hello {first_name}!',
@@ -159,10 +171,14 @@ export async function handleJoinRequest({ db, api, logger, botKey = null, now = 
   const userId = joinRequest.from?.id;
   if (userId == null) return { outcome: 'ignored', reason: 'no_user' };
 
+  const userChatId = joinRequest.user_chat_id ?? null;
   const inserted = insertJoinRequestIfNew(db, {
     destinationId: dest.id,
     userId,
     username: joinRequest.from?.username ?? null,
+    firstName: joinRequest.from?.first_name ?? null,
+    lastName: joinRequest.from?.last_name ?? null,
+    userChatId,
     requestedAt,
     botKey,
     now,
@@ -178,16 +194,19 @@ export async function handleJoinRequest({ db, api, logger, botKey = null, now = 
     logger,
     dest,
     vars,
-    userChatId: joinRequest.user_chat_id ?? null,
+    userChatId,
     chatUsername: joinRequest.chat?.username ?? null,
   });
 
   const row = findJoinRequest(db, { destinationId: dest.id, userId, requestedAt });
+  const retryable = result.status === 'failed' && dest.auto_accept_on_dm_failure === 1 && userChatId != null;
   setDmResult(db, row.id, {
     status: result.status,
     reason: result.reason,
     error: result.error,
-    now: Date.now(),
+    dmAttempts: 1,
+    nextRetryAt: retryable ? now + DM_RETRY_DELAY_MS : null,
+    now,
   });
 
   logger.info('join request recorded', {
@@ -196,6 +215,68 @@ export async function handleJoinRequest({ db, api, logger, botKey = null, now = 
     user_id: String(userId),
     dm_status: result.status,
     dm_reason: result.reason,
+    dm_retry_scheduled: retryable,
   });
   return { outcome: 'recorded', dm: result };
+}
+
+/**
+ * Retries a failed welcome DM for a destination that opted into
+ * auto_accept_on_dm_failure. If this retry also fails, the join request is
+ * approved automatically (via `api`, the same bot that received it) so the
+ * user is not left stuck outside the chat just because the bot could not
+ * reach them. Never throws; stops retrying a row rather than looping forever.
+ * @returns {Promise<{outcome: 'sent' | 'auto_accepted' | 'stopped' | 'retry_scheduled', reason?: string}>}
+ */
+export async function retryJoinRequestDm({ db, api, logger, dest, now = Date.now }, row) {
+  if (!dest || !dest.enabled || dest.auto_accept_on_dm_failure !== 1 || row.user_chat_id == null) {
+    clearRetry(db, row.id);
+    return { outcome: 'stopped', reason: 'destination_no_longer_eligible' };
+  }
+
+  const vars = buildTemplateVars({
+    user: { first_name: row.first_name, last_name: row.last_name, username: row.username },
+    chat: { title: dest.title, username: dest.username },
+  });
+  const result = await sendWelcomeDm({
+    api, logger, dest, vars, userChatId: row.user_chat_id, chatUsername: dest.username ?? null,
+  });
+
+  if (result.status !== 'failed') {
+    setDmResult(db, row.id, {
+      status: result.status, reason: result.reason, error: result.error,
+      dmAttempts: row.dm_attempts + 1, nextRetryAt: null, now: now(),
+    });
+    logger.info('delayed welcome DM delivered on retry', { destination_id: dest.id, user_id: row.user_id });
+    return { outcome: 'sent' };
+  }
+
+  const attempts = row.dm_attempts + 1;
+  if (attempts < MAX_DM_ATTEMPTS) {
+    setDmResult(db, row.id, {
+      status: 'failed', reason: result.reason, error: result.error,
+      dmAttempts: attempts, nextRetryAt: now() + DM_RETRY_DELAY_MS, now: now(),
+    });
+    return { outcome: 'retry_scheduled' };
+  }
+
+  // Out of retries: let them in even though the bot could never reach them.
+  setDmResult(db, row.id, {
+    status: 'failed', reason: result.reason, error: result.error,
+    dmAttempts: attempts, nextRetryAt: null, now: now(),
+  });
+  try {
+    await api.call('approveChatJoinRequest', { chat_id: dest.chat_id, user_id: Number(row.user_id) });
+    markAutoAccepted(db, row.id, { now: now() });
+    logger.info('join request auto-accepted after DM kept failing', {
+      destination_id: dest.id, user_id: row.user_id, dm_reason: result.reason,
+    });
+    return { outcome: 'auto_accepted' };
+  } catch (err) {
+    const c = classifyError(err);
+    logger.warn('auto-accept after DM failure was rejected by Telegram', {
+      destination_id: dest.id, user_id: row.user_id, reason: c.reason,
+    });
+    return { outcome: 'stopped', reason: c.reason };
+  }
 }

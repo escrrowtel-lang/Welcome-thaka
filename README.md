@@ -2,7 +2,7 @@
 
 A Telegram bot that sends a private "request received" message to people who ask to join a group or channel. It manages up to **five** destinations, each with its own welcome text, optional welcome image, optional link button, enabled/disabled state, and statistics. An administrator controls everything from an inline admin panel (`/admin`).
 
-**The bot never approves, declines, or otherwise changes a join request.** The welcome message says the request is *pending*. Administrators approve requests in Telegram as usual.
+**The bot never declines a join request, and by default never approves one either.** The welcome message says the request is *pending*, and administrators approve requests in Telegram as usual. A destination can opt in to **"Auto-accept if DM fails"** (per-destination toggle in the admin panel): if the welcome DM still cannot be delivered after one retry (~30 seconds later), the bot approves that request itself rather than leaving the person stuck outside the chat. This is off by default and only ever affects requests whose DM genuinely could not be delivered.
 
 ## Features
 
@@ -15,6 +15,7 @@ A Telegram bot that sends a private "request received" message to people who ask
 - Broadcasts (text or photo) to users who have messaged the bot. Each one shows a preview, requires confirmation, can be cancelled, sends in paced batches, and reports real success and failure counts.
 - Idempotent processing: a repeated Telegram update is not counted or DM'd twice.
 - Failed DMs are recorded with a reason. The bot never reports a DM as sent unless Telegram confirmed it.
+- Optional per-destination "Auto-accept if DM fails": retries the welcome DM once (~30s later) and, if it still fails, approves the join request automatically. Off by default; see above.
 
 ## Architecture
 

@@ -19,11 +19,22 @@ function walk(dir, out = []) {
   return out;
 }
 
-test('source never calls approveChatJoinRequest or declineChatJoinRequest', () => {
+test('source never calls declineChatJoinRequest, and approveChatJoinRequest exists only in the opt-in auto-accept path', () => {
+  // The bot must never decline a request, anywhere.
+  // It may approve one, but only from the single, deliberate, opt-in path in
+  // welcome.js (auto_accept_on_dm_failure): see retryJoinRequestDm. Any other
+  // file calling approveChatJoinRequest would be an un-reviewed way around the
+  // "admin approves in Telegram" default and should fail this test.
+  const allowedApproveFile = path.join(root, 'src', 'services', 'welcome.js');
   for (const file of walk(path.join(root, 'src'))) {
     const text = readFileSync(file, 'utf8');
-    assert.ok(!/approveChatJoinRequest|declineChatJoinRequest/.test(text), `forbidden call found in ${file}`);
+    assert.ok(!/declineChatJoinRequest/.test(text), `forbidden call found in ${file}`);
+    if (file !== allowedApproveFile) {
+      assert.ok(!/approveChatJoinRequest/.test(text), `approveChatJoinRequest must only be called from ${allowedApproveFile}, found in ${file}`);
+    }
   }
+  const welcomeSource = readFileSync(allowedApproveFile, 'utf8');
+  assert.ok(/approveChatJoinRequest/.test(welcomeSource), 'expected the opt-in auto-accept call in welcome.js');
 });
 
 test('no bot token or credential is hard-coded in committed files', () => {

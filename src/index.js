@@ -10,6 +10,7 @@ import { classifyError } from './telegram/errors.js';
 import { runPolling } from './bot/poller.js';
 import { createApp } from './app.js';
 import { createHealthServer } from './health.js';
+import { createJoinRequestRetryScheduler } from './services/joinRequestRetry.js';
 
 const OFFSET_KEY = 'telegram_update_offset';
 
@@ -68,6 +69,11 @@ async function main() {
   });
   app.botManager.startAll();
 
+  const retryScheduler = createJoinRequestRetryScheduler({
+    db, logger, primaryApi: api, botManager: app.botManager,
+  });
+  retryScheduler.start();
+
   const health = config.healthPort > 0
     ? createHealthServer({ host: config.healthHost, port: config.healthPort, state, db })
     : null;
@@ -107,6 +113,7 @@ async function main() {
   logger.info('polling started', { bot: botInfo.username });
   await polling;
 
+  retryScheduler.stop();
   await app.botManager.stopAll();
   logger.info('waiting for an in-flight broadcast to finish before exit');
   if (app.runner.active) await app.runner.active;

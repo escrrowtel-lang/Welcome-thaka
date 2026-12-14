@@ -128,6 +128,8 @@ export function createBotManager({ db, config, logger, now = Date.now, baseUrl, 
     addBot,
     removeHelperBot,
     runningCount: () => running.size,
+    /** The Telegram client for a running helper bot's key, or null if it is not running. */
+    apiFor: (key) => running.get(key)?.api ?? null,
     async stopAll() {
       const entries = [...running.values()];
       for (const e of entries) e.controller.abort();

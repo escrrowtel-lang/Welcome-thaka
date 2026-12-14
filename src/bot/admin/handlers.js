@@ -272,6 +272,11 @@ export function createAdminHandlers({ db, api, logger, config, runner, adminStat
         updateDestination(db, id, { enabled: action === 'on' }, now());
         logger.info('destination toggled', { destination_id: id, enabled: action === 'on' });
         return showDestination(chatId, id);
+      case 'aa1':
+      case 'aa0':
+        updateDestination(db, id, { auto_accept_on_dm_failure: action === 'aa1' }, now());
+        logger.info('destination auto-accept-on-dm-failure toggled', { destination_id: id, enabled: action === 'aa1' });
+        return showDestination(chatId, id);
       case 'txt':
         adminState.set(adminId, { kind: 'dest_text', destId: id });
         return send(chatId, texts.promptText(dest), keyboards.cancelInput());
