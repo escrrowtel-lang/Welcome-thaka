@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { memoryDb, fakeApi, apiError, silentLogger, NOW } from './helpers.js';
 import { handleJoinRequest, retryJoinRequestDm, DM_RETRY_DELAY_MS, MAX_DM_ATTEMPTS } from '../src/services/welcome.js';
 import { createDestination, updateDestination, getById } from '../src/db/repositories/destinations.js';
-import { findDueRetries, recentJoinRequests } from '../src/db/repositories/joinRequests.js';
+import { findDueRetries, recentJoinRequests, countBacklog, queueExistingFailedRetries } from '../src/db/repositories/joinRequests.js';
 import { createJoinRequestRetryScheduler } from '../src/services/joinRequestRetry.js';
 import { DELIVERY_REASONS } from '../src/telegram/errors.js';
 
@@ -143,4 +143,62 @@ test('the scheduler stops retrying (without approving) if the bot that owns the 
   });
   await scheduler.tick();
   assert.equal(findDueRetries(db, { before: clock + 10 * DM_RETRY_DELAY_MS }).length, 0, 'gave up rather than retrying forever');
+});
+
+test('a backlog row that never got a user_chat_id (pre-existing history) is approved directly, with no DM attempt', async () => {
+  const { db, dest } = setup({ autoAccept: true });
+  // Simulate a request recorded before this feature existed, or before this
+  // destination's toggle was turned on: dm_status failed, no user_chat_id.
+  db.prepare(`
+    INSERT INTO join_requests (destination_id, user_id, username, requested_at, dm_status, dm_attempted_at, dm_attempts, created_at)
+    VALUES (?, '999', 'legacy_user', ?, 'failed', ?, 1, ?)`)
+    .run(dest.id, reqDate, NOW, NOW);
+  const row = db.prepare("SELECT * FROM join_requests WHERE user_id = '999'").get();
+  assert.equal(row.user_chat_id, null);
+
+  const api = fakeApi();
+  const outcome = await retryJoinRequestDm({ db, api, logger: silentLogger, dest, now: () => NOW }, row);
+
+  assert.equal(outcome.outcome, 'auto_accepted');
+  assert.deepEqual(api.methods(), ['approveChatJoinRequest'], 'no DM was attempted: there was no chat id to send it to');
+  assert.equal(api.calls[0].params.user_id, 999);
+});
+
+test('countBacklog and queueExistingFailedRetries find and queue pre-existing failed requests', async () => {
+  const { db, dest } = setup({ autoAccept: false }); // toggle starts off, like real history
+  const api = fakeApi({ sendMessage: apiError('sendMessage', 403, 'Forbidden: bot was blocked by the user') });
+  await handleJoinRequest({ db, api, logger: silentLogger, now: NOW }, joinRequest());
+  await handleJoinRequest({ db, api, logger: silentLogger, now: NOW }, joinRequest({ from: { id: 888, first_name: 'Sam' }, user_chat_id: 888, date: reqDate + 1 }));
+
+  assert.equal(countBacklog(db, dest.id), 2, 'both failed DMs, with no retry queued since the toggle was off');
+  assert.equal(findDueRetries(db, { before: NOW + 10 * DM_RETRY_DELAY_MS }).length, 0);
+
+  const queued = queueExistingFailedRetries(db, dest.id, { now: NOW });
+  assert.equal(queued, 2);
+  assert.equal(countBacklog(db, dest.id), 0, 'queued rows are no longer counted as backlog');
+  assert.equal(findDueRetries(db, { before: NOW }).length, 2, 'both are now immediately due');
+});
+
+test('turning auto-accept on for a destination (aa1-equivalent) lets the scheduler clear its backlog, including rows with no user_chat_id', async () => {
+  const { db, dest } = setup({ autoAccept: false });
+  const api = fakeApi({ sendMessage: apiError('sendMessage', 403, 'Forbidden: bot was blocked by the user') });
+  await handleJoinRequest({ db, api, logger: silentLogger, now: NOW }, joinRequest());
+  db.prepare(`
+    INSERT INTO join_requests (destination_id, user_id, username, requested_at, dm_status, dm_attempted_at, dm_attempts, created_at)
+    VALUES (?, '999', 'legacy_user', ?, 'failed', ?, 1, ?)`)
+    .run(dest.id, reqDate + 2, NOW, NOW);
+
+  // Admin turns the toggle on and the backlog is queued (what handlers.js does for 'aa1').
+  updateDestination(db, dest.id, { auto_accept_on_dm_failure: true });
+  const queued = queueExistingFailedRetries(db, dest.id, { now: NOW });
+  assert.equal(queued, 2);
+
+  const scheduler = createJoinRequestRetryScheduler({
+    db, logger: silentLogger, primaryApi: api, botManager: { apiFor: () => null }, now: () => NOW,
+  });
+  await scheduler.tick();
+
+  assert.equal(countBacklog(db, dest.id), 0);
+  const approved = api.calls.filter((c) => c.method === 'approveChatJoinRequest').map((c) => c.params.user_id);
+  assert.deepEqual(approved.sort(), [777, 999]);
 });

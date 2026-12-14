@@ -229,25 +229,31 @@ export async function handleJoinRequest({ db, api, logger, botKey = null, now = 
 
 /**
  * Retries a failed welcome DM for a destination that opted into
- * auto_accept_on_dm_failure. If this retry also fails, the join request is
- * approved automatically (via `api`, the same bot that received it) so the
- * user is not left stuck outside the chat just because the bot could not
- * reach them. Never throws; stops retrying a row rather than looping forever.
+ * auto_accept_on_dm_failure. If this retry also fails (or there is no stored
+ * user_chat_id to retry with at all — e.g. backlog from before this feature,
+ * or before auto-accept was turned on for this destination, where user_chat_id
+ * was never recorded), the join request is approved automatically (via `api`,
+ * the same bot that received it) so the user is not left stuck outside the
+ * chat just because the bot could not reach them. Never throws; stops
+ * retrying a row rather than looping forever.
  * @returns {Promise<{outcome: 'sent' | 'auto_accepted' | 'stopped' | 'retry_scheduled', reason?: string}>}
  */
 export async function retryJoinRequestDm({ db, api, logger, dest, now = Date.now }, row) {
-  if (!dest || !dest.enabled || dest.auto_accept_on_dm_failure !== 1 || row.user_chat_id == null) {
+  if (!dest || !dest.enabled || dest.auto_accept_on_dm_failure !== 1) {
     clearRetry(db, row.id);
     return { outcome: 'stopped', reason: 'destination_no_longer_eligible' };
   }
 
-  const vars = buildTemplateVars({
-    user: { first_name: row.first_name, last_name: row.last_name, username: row.username },
-    chat: { title: dest.title, username: dest.username },
-  });
-  const result = await sendWelcomeDm({
-    api, logger, dest, vars, userChatId: row.user_chat_id, chatUsername: dest.username ?? null,
-  });
+  let result = { status: 'failed', reason: 'no_private_chat', error: null };
+  if (row.user_chat_id != null) {
+    const vars = buildTemplateVars({
+      user: { first_name: row.first_name, last_name: row.last_name, username: row.username },
+      chat: { title: dest.title, username: dest.username },
+    });
+    result = await sendWelcomeDm({
+      api, logger, dest, vars, userChatId: row.user_chat_id, chatUsername: dest.username ?? null,
+    });
+  }
 
   if (result.status !== 'failed') {
     setDmResult(db, row.id, {
@@ -262,7 +268,7 @@ export async function retryJoinRequestDm({ db, api, logger, dest, now = Date.now
   }
 
   const attempts = row.dm_attempts + 1;
-  if (attempts < MAX_DM_ATTEMPTS) {
+  if (row.user_chat_id != null && attempts < MAX_DM_ATTEMPTS) {
     setDmResult(db, row.id, {
       status: 'failed', reason: result.reason, error: result.error,
       dmAttempts: attempts, nextRetryAt: now() + DM_RETRY_DELAY_MS, now: now(),
@@ -270,7 +276,8 @@ export async function retryJoinRequestDm({ db, api, logger, dest, now = Date.now
     return { outcome: 'retry_scheduled' };
   }
 
-  // Out of retries: let them in even though the bot could never reach them.
+  // Out of retries (or nothing to retry with): let them in even though the
+  // bot could never reach them.
   setDmResult(db, row.id, {
     status: 'failed', reason: result.reason, error: result.error,
     dmAttempts: attempts, nextRetryAt: null, now: now(),

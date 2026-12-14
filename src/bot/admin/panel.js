@@ -26,7 +26,7 @@ export const keyboards = {
     ],
   }),
 
-  destinationDetail: (dest) => ({
+  destinationDetail: (dest, backlog = 0) => ({
     inline_keyboard: [
       [btn(dest.enabled ? '⏸ Disable' : '▶️ Enable', `d:${dest.id}:${dest.enabled ? 'off' : 'on'}`)],
       [btn('✏️ Welcome text', `d:${dest.id}:txt`), btn('🖼 Welcome image', `d:${dest.id}:img`)],
@@ -35,6 +35,9 @@ export const keyboards = {
       [btn(dest.auto_accept_on_dm_failure
         ? '🔕 Auto-accept if DM fails: ON'
         : '🔔 Auto-accept if DM fails: OFF', `d:${dest.id}:${dest.auto_accept_on_dm_failure ? 'aa0' : 'aa1'}`)],
+      ...(dest.auto_accept_on_dm_failure && backlog > 0
+        ? [[btn(`🔁 Process ${backlog} pending request(s) now`, `d:${dest.id}:bl`)]]
+        : []),
       [btn('🗄 Remove (archive)', `d:${dest.id}:rm`)],
       [btn('⬅️ Destinations', 'dests'), btn('⬅️ Main menu', 'menu')],
     ],
@@ -98,7 +101,7 @@ export const texts = {
     return lines.join('\n');
   },
 
-  destinationDetail: (dest, stats) => {
+  destinationDetail: (dest, stats, backlog = 0) => {
     const media = dest.welcome_image_file_id
       ? `${dest.welcome_media_type === 'video' ? 'video' : 'photo'}${dest.welcome_image_backup_message_id ? ' (backed up)' : ' (no backup)'}`
       : 'none';
@@ -114,6 +117,7 @@ export const texts = {
       `Button 2 (link): ${link2}`,
       'Button 3: Share (always last, when a target exists)',
       `Auto-accept if DM fails: ${dest.auto_accept_on_dm_failure ? 'on' : 'off'}${dest.auto_accept_on_dm_failure ? ` (after ${MAX_DM_ATTEMPTS} delivery attempts, ~${Math.round(DM_RETRY_DELAY_MS / 1000)}s apart)` : ''}`,
+      ...(backlog > 0 ? [`Pending from before (never DM'd successfully, still unapproved): ${backlog}${dest.auto_accept_on_dm_failure ? ' — use the button below to process them now' : ' — turn auto-accept on to process them'}`] : []),
       '',
       'Welcome text:',
       dest.welcome_text && dest.welcome_text.trim() ? dest.welcome_text : `(default) ${DEFAULT_WELCOME_TEXT}`,

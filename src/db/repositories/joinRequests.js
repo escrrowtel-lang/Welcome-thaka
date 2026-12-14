@@ -65,6 +65,32 @@ export function findDueRetries(db, { before = Date.now(), limit = 25 } = {}) {
     .all(before, limit);
 }
 
+/**
+ * Failed, never-approved requests for a destination that are not already
+ * queued for a retry: either backlog from before auto-accept existed/was
+ * turned on for it, or a one-off case where a retry was never scheduled.
+ */
+export function countBacklog(db, destinationId) {
+  return Number(db.prepare(`
+    SELECT COUNT(*) AS n FROM join_requests
+    WHERE destination_id = ? AND dm_status = 'failed' AND auto_accepted_at IS NULL AND next_retry_at IS NULL`)
+    .get(destinationId).n);
+}
+
+/**
+ * Queues that backlog for the retry scheduler right away (see
+ * createJoinRequestRetryScheduler / retryJoinRequestDm), which will retry the
+ * DM where a user_chat_id was recorded, or approve directly where it was not.
+ * @returns {number} how many rows were queued
+ */
+export function queueExistingFailedRetries(db, destinationId, { now = Date.now() } = {}) {
+  const result = db.prepare(`
+    UPDATE join_requests SET next_retry_at = ?
+    WHERE destination_id = ? AND dm_status = 'failed' AND auto_accepted_at IS NULL AND next_retry_at IS NULL`)
+    .run(now, destinationId);
+  return Number(result.changes);
+}
+
 export function recentJoinRequests(db, { limit = 10, destinationId = null } = {}) {
   const where = destinationId == null ? '' : 'WHERE jr.destination_id = ?';
   const params = destinationId == null ? [limit] : [destinationId, limit];

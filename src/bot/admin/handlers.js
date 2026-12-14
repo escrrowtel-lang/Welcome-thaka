@@ -5,7 +5,7 @@ import { keyboards, texts } from './panel.js';
 import { isAdminId } from '../auth.js';
 import { isAnyAdmin } from '../../services/admins.js';
 import { buildStats, buildDestinationStats } from '../../services/stats.js';
-import { recentJoinRequests } from '../../db/repositories/joinRequests.js';
+import { recentJoinRequests, countBacklog, queueExistingFailedRetries } from '../../db/repositories/joinRequests.js';
 import {
   archiveDestination,
   countActive,
@@ -56,7 +56,8 @@ export function createAdminHandlers({ db, api, logger, config, runner, adminStat
     const dest = getActiveById(db, id);
     if (!dest) return send(chatId, 'That destination no longer exists.', keyboards.backToMenu());
     const stats = buildDestinationStats(db, dest.id, now());
-    return send(chatId, texts.destinationDetail(dest, stats), keyboards.destinationDetail(dest));
+    const backlog = countBacklog(db, dest.id);
+    return send(chatId, texts.destinationDetail(dest, stats, backlog), keyboards.destinationDetail(dest, backlog));
   }
 
   /** Validates a chat the admin sent, then creates the destination. */
@@ -272,11 +273,31 @@ export function createAdminHandlers({ db, api, logger, config, runner, adminStat
         updateDestination(db, id, { enabled: action === 'on' }, now());
         logger.info('destination toggled', { destination_id: id, enabled: action === 'on' });
         return showDestination(chatId, id);
-      case 'aa1':
-      case 'aa0':
-        updateDestination(db, id, { auto_accept_on_dm_failure: action === 'aa1' }, now());
-        logger.info('destination auto-accept-on-dm-failure toggled', { destination_id: id, enabled: action === 'aa1' });
+      case 'aa1': {
+        updateDestination(db, id, { auto_accept_on_dm_failure: true }, now());
+        // Also catch up existing requests that already failed their DM before
+        // this was turned on for this destination (or before this feature
+        // existed at all) — they would otherwise sit pending forever.
+        const queued = queueExistingFailedRetries(db, id, { now: now() });
+        logger.info('destination auto-accept-on-dm-failure turned on', { destination_id: id, backlog_queued: queued });
+        if (queued > 0) {
+          await send(chatId, `Also queued ${queued} existing pending request(s) for a DM retry, then auto-accept if they still can't be reached.`);
+        }
         return showDestination(chatId, id);
+      }
+      case 'aa0':
+        updateDestination(db, id, { auto_accept_on_dm_failure: false }, now());
+        logger.info('destination auto-accept-on-dm-failure turned off', { destination_id: id });
+        return showDestination(chatId, id);
+      case 'bl': {
+        if (dest.auto_accept_on_dm_failure !== 1) return showDestination(chatId, id);
+        const queued = queueExistingFailedRetries(db, id, { now: now() });
+        logger.info('destination backlog queued manually', { destination_id: id, backlog_queued: queued });
+        await send(chatId, queued > 0
+          ? `Queued ${queued} pending request(s) for a DM retry, then auto-accept if they still can't be reached.`
+          : 'No pending backlog for this destination right now.');
+        return showDestination(chatId, id);
+      }
       case 'txt':
         adminState.set(adminId, { kind: 'dest_text', destId: id });
         return send(chatId, texts.promptText(dest), keyboards.cancelInput());
