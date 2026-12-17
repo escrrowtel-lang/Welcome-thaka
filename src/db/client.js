@@ -58,7 +58,7 @@ export function toPgPlaceholders(sql) {
   return sql.replace(/\?/g, () => `$${++i}`);
 }
 
-async function postgresClient(url) {
+async function postgresClient(url, { logger = null } = {}) {
   let pg;
   try {
     pg = (await import('pg')).default;
@@ -82,10 +82,25 @@ async function postgresClient(url) {
     idleTimeoutMillis: 30000,
   });
   // Set the schema on every new connection. Startup options are not supported by all poolers.
+  // If this fails (e.g. the schema does not exist yet), queries silently fall back to
+  // Postgres's default search_path and every query then fails with a confusing
+  // "relation does not exist" error with no clue why — so this is logged loudly instead
+  // of swallowed, even though the connection itself is allowed to proceed.
   pool.on('connect', (c) => {
-    c.query(`SET search_path TO ${schema}`).catch(() => {});
+    c.query(`SET search_path TO ${schema}`).catch((err) => {
+      const msg = `Could not set search_path to "${schema}": ${err.message}. `
+        + 'Queries on this connection will likely fail with "relation does not exist". '
+        + `Check that the "${schema}" schema exists in Supabase and DATABASE_SCHEMA is correct.`;
+      if (logger) logger.error(msg);
+      else console.error(msg);
+    });
   });
-  pool.on('error', () => {}); // Idle client errors are retried by the pool, not fatal.
+  pool.on('error', (err) => {
+    // Idle client errors are retried by the pool, not fatal to the process, but worth knowing about.
+    const msg = `Postgres pool reported an idle client error: ${err.message}`;
+    if (logger) logger.warn(msg);
+    else console.error(msg);
+  });
 
   function wrap(queryable) {
     const q = (sql, params) => queryable.query(toPgPlaceholders(sql), params);
@@ -132,8 +147,8 @@ async function postgresClient(url) {
  * Opens the database. Postgres when `databaseUrl` is set, otherwise a SQLite file.
  * @returns {Promise<object>} a client (see header comment)
  */
-export async function openDb({ databaseUrl = null, databasePath = './data/bot.sqlite' } = {}) {
-  if (databaseUrl) return postgresClient(databaseUrl);
+export async function openDb({ databaseUrl = null, databasePath = './data/bot.sqlite', logger = null } = {}) {
+  if (databaseUrl) return postgresClient(databaseUrl, { logger });
 
   if (databasePath !== ':memory:') {
     mkdirSync(path.dirname(path.resolve(databasePath)), { recursive: true });
