@@ -33,7 +33,7 @@ async function main() {
     database: config.databaseUrl ? 'postgres (Supabase)' : config.databasePath,
   });
 
-  const db = await openDb({ databaseUrl: config.databaseUrl, databasePath: config.databasePath });
+  const db = await openDb({ databaseUrl: config.databaseUrl, databasePath: config.databasePath, logger });
   const pending = await pendingMigrations(db);
   if (pending.length > 0) logger.info('applying migrations', { count: pending.length });
   const migration = await migrate(db, { databasePath: config.databasePath });
