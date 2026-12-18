@@ -28,23 +28,25 @@ if (!databaseUrl) {
 console.log(`Source: Supabase Postgres, schema "${schema}"`);
 console.log(`Target: ${outPath} (fresh file; existing data elsewhere is untouched)`);
 
-console.log('Connecting to Supabase (retrying for up to ~10 minutes if the network is flaky)...');
-const pg = await retryWithBackoff(
-  () => openDb({ databaseUrl }),
+console.log('Connecting to Supabase (retrying for up to ~20 minutes if the network is flaky)...');
+// openDb() for Postgres only builds a connection pool object; it does not
+// actually open a socket. The retry has to wrap the first real query instead,
+// or it "succeeds" instantly without ever having proven the network works.
+const pg = await openDb({ databaseUrl });
+const tablesResult = await retryWithBackoff(
+  () => pg.all(
+    `SELECT table_name FROM information_schema.tables
+     WHERE table_schema = ? AND table_type = 'BASE TABLE' AND table_name <> 'schema_migrations'
+     ORDER BY table_name`,
+    [schema],
+  ),
   {
-    attempts: 40,
+    attempts: 80,
     delaysMs: [3000, 5000, 10000, 15000],
     onRetry: (err, attempt, delayMs) => console.log(`  attempt ${attempt} failed (${err.message}); retrying in ${delayMs / 1000}s...`),
   },
 );
 console.log('Connected to Supabase.');
-
-const tablesResult = await pg.all(
-  `SELECT table_name FROM information_schema.tables
-   WHERE table_schema = ? AND table_type = 'BASE TABLE' AND table_name <> 'schema_migrations'
-   ORDER BY table_name`,
-  [schema],
-);
 const tables = tablesResult.map((r) => r.table_name);
 console.log(`Tables found: ${tables.join(', ')}`);
 
