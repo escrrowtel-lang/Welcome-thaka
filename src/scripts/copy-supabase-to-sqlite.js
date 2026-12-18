@@ -1,0 +1,85 @@
+// One-off, SAFE data copy: Postgres (Supabase) -> a NEW local SQLite file.
+//
+//   - READS from Supabase only. Never writes, updates, or deletes anything there.
+//   - WRITES only to a brand-new SQLite file (default: ./data/bot-from-supabase.sqlite).
+//     It never touches an existing ./data/bot.sqlite or any other file.
+//   - Safe to re-run: it recreates the target file fresh each run.
+//
+// Usage:
+//   DATABASE_URL=postgres://...  node src/scripts/copy-supabase-to-sqlite.js [outPath]
+//
+// The Supabase connection has been flaky (intermittent packet loss), so this
+// retries hard and for a long time rather than giving up after a few seconds.
+import '../bootstrap.js';
+import { existsSync, unlinkSync } from 'node:fs';
+import { openDb } from '../db/client.js';
+import { migrate } from '../db/database.js';
+import { retryWithBackoff } from '../db/retry.js';
+
+const databaseUrl = (process.env.DATABASE_URL ?? '').trim() || null;
+const schema = process.env.DATABASE_SCHEMA?.trim() || 'welcome_thaka';
+const outPath = process.argv[2] || './data/bot-from-supabase.sqlite';
+
+if (!databaseUrl) {
+  console.error('DATABASE_URL is not set. This script copies FROM Supabase, so it needs the Supabase connection string.');
+  process.exit(1);
+}
+
+console.log(`Source: Supabase Postgres, schema "${schema}"`);
+console.log(`Target: ${outPath} (fresh file; existing data elsewhere is untouched)`);
+
+console.log('Connecting to Supabase (retrying for up to ~10 minutes if the network is flaky)...');
+const pg = await retryWithBackoff(
+  () => openDb({ databaseUrl }),
+  {
+    attempts: 40,
+    delaysMs: [3000, 5000, 10000, 15000],
+    onRetry: (err, attempt, delayMs) => console.log(`  attempt ${attempt} failed (${err.message}); retrying in ${delayMs / 1000}s...`),
+  },
+);
+console.log('Connected to Supabase.');
+
+const tablesResult = await pg.all(
+  `SELECT table_name FROM information_schema.tables
+   WHERE table_schema = ? AND table_type = 'BASE TABLE' AND table_name <> 'schema_migrations'
+   ORDER BY table_name`,
+  [schema],
+);
+const tables = tablesResult.map((r) => r.table_name);
+console.log(`Tables found: ${tables.join(', ')}`);
+
+if (existsSync(outPath)) unlinkSync(outPath);
+const sqlite = await openDb({ databasePath: outPath });
+await migrate(sqlite, { databasePath: outPath });
+
+const summary = [];
+for (const table of tables) {
+  const rows = await pg.all(`SELECT * FROM ${table}`);
+  let copied = 0;
+  let failed = 0;
+  for (const row of rows) {
+    const cols = Object.keys(row);
+    const placeholders = cols.map(() => '?').join(', ');
+    const values = cols.map((c) => row[c]);
+    try {
+      await sqlite.run(
+        `INSERT OR IGNORE INTO ${table} (${cols.join(', ')}) VALUES (${placeholders})`,
+        values,
+      );
+      copied += 1;
+    } catch (err) {
+      failed += 1;
+      if (failed <= 3) console.log(`  [${table}] row skipped: ${err.message}`);
+    }
+  }
+  summary.push({ table, source: rows.length, copied, failed });
+}
+
+console.log('\n--- Copy summary ---');
+for (const s of summary) {
+  console.log(`${s.table}: ${s.source} in Supabase -> ${s.copied} copied` + (s.failed ? `, ${s.failed} FAILED` : ''));
+}
+
+await pg.close();
+await sqlite.close();
+console.log(`\nDone. Review the counts above, then compare against Supabase before switching .env to use ${outPath}.`);
