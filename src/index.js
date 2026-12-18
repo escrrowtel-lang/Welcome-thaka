@@ -4,6 +4,7 @@ import { loadConfig, ConfigError } from './config.js';
 import { createLogger, redact } from './logger.js';
 import { openDb } from './db/client.js';
 import { migrate, pendingMigrations } from './db/database.js';
+import { retryWithBackoff } from './db/retry.js';
 import { markInterruptedBroadcasts } from './db/repositories/broadcasts.js';
 import { getSetting, setSetting } from './db/repositories/settings.js';
 import { TelegramClient } from './telegram/client.js';
@@ -34,7 +35,25 @@ async function main() {
   });
 
   const db = await openDb({ databaseUrl: config.databaseUrl, databasePath: config.databasePath, logger });
-  const pending = await pendingMigrations(db);
+
+  // The first real query is the one that proves the database is actually reachable.
+  // For Postgres (Supabase) only: a brief network blip while the pooler recovers
+  // should not kill the whole process on the very first attempt. This still fails
+  // startup clearly — never silently, never by falling back to SQLite — once every
+  // attempt is exhausted; see retryWithBackoff.
+  const checkDbReachable = () => pendingMigrations(db);
+  const pending = config.databaseUrl
+    ? await retryWithBackoff(checkDbReachable, {
+      attempts: 3,
+      delaysMs: [2000, 5000, 10000],
+      onRetry: (err, attempt, delayMs) => logger.warn('database not reachable yet, retrying', {
+        attempt, delayMs, error: err.message,
+      }),
+    }).catch((err) => {
+      logger.error('database is still unreachable after retrying; not starting', { error: err.message });
+      throw err;
+    })
+    : await checkDbReachable();
   if (pending.length > 0) logger.info('applying migrations', { count: pending.length });
   const migration = await migrate(db, { databasePath: config.databasePath });
   if (migration.backupPath) logger.info('database backed up before migration', { backup: migration.backupPath });
