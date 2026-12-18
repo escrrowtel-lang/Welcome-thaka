@@ -80,6 +80,16 @@ async function postgresClient(url, { logger = null } = {}) {
     max: 5,
     ssl: { rejectUnauthorized: verify },
     idleTimeoutMillis: 30000,
+    // Without this, a connect attempt to an unreachable pooler can hang for
+    // minutes (the OS TCP timeout) before node-postgres reports anything, which
+    // looks to the rest of the app like a frozen process rather than a clear
+    // error. Ten seconds is generous for Supabase's pooler on a healthy network.
+    connectionTimeoutMillis: 10000,
+    // TCP keepalives stop NATs/load balancers (Supabase's pooler included) from
+    // silently dropping long-idle connections, which otherwise surfaces later as
+    // an unexplained ECONNRESET on a query that had been working fine.
+    keepAlive: true,
+    keepAliveInitialDelayMillis: 10000,
   });
   // Set the schema on every new connection. Startup options are not supported by all poolers.
   // If this fails (e.g. the schema does not exist yet), queries silently fall back to
