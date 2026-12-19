@@ -65,7 +65,10 @@ for (const table of tables) {
     const values = cols.map((c) => row[c]);
     try {
       await sqlite.run(
-        `INSERT OR IGNORE INTO ${table} (${cols.join(', ')}) VALUES (${placeholders})`,
+        // REPLACE, not IGNORE: migrate() pre-seeds rows (e.g. the five empty boards). The
+        // Supabase row is the truth and must win, otherwise real boards/tokens are
+        // silently dropped while still being counted as "copied".
+        `INSERT OR REPLACE INTO ${table} (${cols.join(', ')}) VALUES (${placeholders})`,
         values,
       );
       copied += 1;
