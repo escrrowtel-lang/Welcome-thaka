@@ -56,7 +56,17 @@ await migrate(sqlite, { databasePath: outPath });
 
 const summary = [];
 for (const table of tables) {
-  const rows = await pg.all(`SELECT * FROM ${table}`);
+  // The connection can drop mid-read on this flaky route; retry the whole table read.
+  // Safe: nothing is written to SQLite until the read has fully succeeded.
+  const rows = await retryWithBackoff(
+    () => pg.all(`SELECT * FROM ${table}`),
+    {
+      attempts: 40,
+      delaysMs: [3000, 5000, 10000],
+      onRetry: (err, attempt, delayMs) => console.log(`  [${table}] read attempt ${attempt} failed (${err.message}); retrying in ${delayMs / 1000}s...`),
+    },
+  );
+  console.log(`  [${table}] read ${rows.length} rows`);
   let copied = 0;
   let failed = 0;
   for (const row of rows) {
