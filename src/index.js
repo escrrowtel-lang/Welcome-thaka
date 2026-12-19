@@ -45,8 +45,12 @@ async function main() {
   const checkDbReachable = () => pendingMigrations(db);
   const pending = config.databaseUrl
     ? await retryWithBackoff(checkDbReachable, {
-      attempts: 3,
-      delaysMs: [2000, 5000, 10000],
+      // This VPS's route to Supabase has repeated multi-minute blips (see the
+      // network incident this was hardened for). 3 quick attempts (~17s total)
+      // kept losing that race on restart, crash-looping the process. Longer
+      // window (~5 min) rides out a typical blip without masking a real outage.
+      attempts: 12,
+      delaysMs: [2000, 5000, 10000, 15000, 30000],
       onRetry: (err, attempt, delayMs) => logger.warn('database not reachable yet, retrying', {
         attempt, delayMs, error: err.message,
       }),
