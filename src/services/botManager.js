@@ -137,6 +137,8 @@ export function createBotManager({
 
     isBoardRunning: (board) => running.has(boardKey(board)),
     runningCount: () => running.size,
+    /** The running Telegram client for a board's primary bot, or null if it is not running. */
+    apiForBoard: (board) => running.get(boardKey(board))?.api ?? null,
 
     async stopAll() {
       const entries = [...running.values()];

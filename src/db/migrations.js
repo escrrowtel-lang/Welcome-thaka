@@ -239,4 +239,22 @@ export const MIGRATIONS = [
     // Optional own link for the Share button (default: Telegram's share action when null).
     up: 'ALTER TABLE destinations ADD COLUMN share_url TEXT;',
   },
+  {
+    version: 10,
+    name: 'join_request_dm_retry',
+    // Lets a failed welcome DM be retried later instead of staying pending forever.
+    // user_chat_id/first_name/last_name are captured at request time so a retry, run
+    // long after the original Telegram update is gone, can still DM and render the
+    // template. dm_attempts/next_retry_at drive the retry scheduler; auto_accepted_at
+    // records when a request was approved after DM delivery kept failing.
+    up: `
+      ALTER TABLE join_requests ADD COLUMN user_chat_id TEXT;
+      ALTER TABLE join_requests ADD COLUMN first_name TEXT;
+      ALTER TABLE join_requests ADD COLUMN last_name TEXT;
+      ALTER TABLE join_requests ADD COLUMN dm_attempts INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE join_requests ADD COLUMN next_retry_at INTEGER;
+      ALTER TABLE join_requests ADD COLUMN auto_accepted_at INTEGER;
+      CREATE INDEX join_requests_next_retry ON join_requests (next_retry_at) WHERE next_retry_at IS NOT NULL;
+    `,
+  },
 ];
