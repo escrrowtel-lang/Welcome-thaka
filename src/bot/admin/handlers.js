@@ -5,7 +5,7 @@ import { keyboards, texts } from './panel.js';
 import { isAdminId } from '../auth.js';
 import { isAnyAdmin } from '../../services/admins.js';
 import { buildStats, buildDestinationStats } from '../../services/stats.js';
-import { recentJoinRequests } from '../../db/repositories/joinRequests.js';
+import { recentJoinRequests, countBacklog, queueExistingFailedRetries } from '../../db/repositories/joinRequests.js';
 import {
   archiveDestination,
   countActive,
@@ -362,6 +362,22 @@ export function createAdminHandlers({ db, board, api, logger, config, runner, ad
         });
         return send(chatId,
           result.status === 'sent' ? 'Preview sent above.' : `Preview could not be sent (${result.reason}).`,
+          keyboards.destinationDetail(dest));
+      }
+      case 'backlog': {
+        const n = await countBacklog(db, id);
+        if (n === 0) return send(chatId, 'No pending backlog here — every past request was already DM\'d or accepted.', keyboards.destinationDetail(dest));
+        return send(chatId,
+          `${n} old request(s) here never got the welcome DM through. Retry the DM for all of them now? If the DM still fails after retrying, that request is approved anyway (same as new requests).`,
+          keyboards.confirmBacklog(id));
+      }
+      case 'backlogok': {
+        const queued = await queueExistingFailedRetries(db, id, { now: now() });
+        logger.info('backlog retry queued from panel', { destination_id: id, queued });
+        return send(chatId,
+          queued > 0
+            ? `Queued ${queued} request(s). They'll be retried and accepted automatically over the next minute or two — no need to wait here.`
+            : 'Nothing left to queue (someone else may have just triggered this).',
           keyboards.destinationDetail(dest));
       }
       case 'stats':
