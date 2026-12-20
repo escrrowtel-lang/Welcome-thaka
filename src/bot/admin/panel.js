@@ -14,13 +14,14 @@ const shareLine = (dest) => {
 };
 
 export const keyboards = {
-  mainMenu: (autoAcceptOn = false) => ({
+  mainMenu: (autoAcceptOn = false, mediaProtectOn = false) => ({
     inline_keyboard: [
       [btn('📊 Statistics', 'stats'), btn('🧾 Recent requests', 'hist')],
       [btn('🧩 Destinations', 'dests'), btn('➕ Add destination', 'add')],
       [btn('📣 Broadcast', 'bc'), btn('ℹ️ Status & setup', 'help')],
       [btn('👋 Start message', 'start')],
       [btn(autoAcceptOn ? '✅ Auto-accept: ON (tap to turn off)' : '⬜ Auto-accept: OFF (tap to turn on)', 'acc')],
+      [btn(mediaProtectOn ? '🔒 Media: no-forward + delete in 1 min: ON' : '🔓 Media: no-forward + delete in 1 min: OFF', 'mp')],
       [btn('👥 Admins', 'admins')],
     ],
   }),

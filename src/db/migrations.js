@@ -257,4 +257,21 @@ export const MIGRATIONS = [
       CREATE INDEX join_requests_next_retry ON join_requests (next_retry_at) WHERE next_retry_at IS NOT NULL;
     `,
   },
+  {
+    version: 11,
+    name: 'scheduled_deletes',
+    // Messages the bot must delete later (welcome media that vanishes after a minute).
+    // Stored so a restart does not leave them in users' chats.
+    up: `
+      CREATE TABLE scheduled_deletes (
+        id         INTEGER PRIMARY KEY,
+        board_no   INTEGER NOT NULL,
+        chat_id    TEXT NOT NULL,
+        message_id INTEGER NOT NULL,
+        delete_at  INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX scheduled_deletes_due ON scheduled_deletes (delete_at);
+    `,
+  },
 ];

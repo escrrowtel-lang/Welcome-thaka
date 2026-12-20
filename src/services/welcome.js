@@ -11,6 +11,7 @@ import {
 } from '../db/repositories/joinRequests.js';
 import { getExtraMedia } from '../db/repositories/welcomeMedia.js';
 import { truncate, isSafeHttpsUrl } from './validation.js';
+import { welcomeMediaOptions } from './mediaProtect.js';
 import { isAutoAcceptOn } from './autoAccept.js';
 
 // If the welcome DM keeps failing, retry once after this delay; if it still fails,
@@ -103,9 +104,22 @@ export function buildWelcomePayload(dest, vars, { chatUsername = null } = {}) {
  * Sends the welcome DM to the requester's private chat. Never throws.
  * @returns {Promise<{status: 'sent' | 'failed' | 'skipped', reason: string, error: string | null}>}
  */
-export async function sendWelcomeDm({ api, logger, dest, vars, userChatId, chatUsername = null, extraMedia = null }) {
+export async function sendWelcomeDm({
+  api, logger, dest, vars, userChatId, chatUsername = null, extraMedia = null, protect = false, onMedia = null,
+}) {
   const payload = buildWelcomePayload(dest, vars, { chatUsername });
   const markup = payload.replyMarkup ? { reply_markup: payload.replyMarkup } : {};
+  // protect_content: the user cannot forward or save what the bot sent.
+  const guard = protect ? { protect_content: true } : {};
+  // Reports each media message so it can be deleted later. Never lets that break the DM.
+  const track = async (messageId) => {
+    if (!onMedia || messageId == null) return;
+    try {
+      await onMedia(messageId);
+    } catch (err) {
+      logger?.warn('could not schedule the media delete', { destination_id: dest.id, error: err?.message ?? String(err) });
+    }
+  };
 
   if (userChatId == null) {
     return { status: 'skipped', reason: 'no_private_chat', error: null };
@@ -123,11 +137,13 @@ export async function sendWelcomeDm({ api, logger, dest, vars, userChatId, chatU
   try {
     if (second) {
       try {
-        await api.call('sendMediaGroup', {
+        const group = await api.call('sendMediaGroup', {
           chat_id: userChatId,
           media: [primary, second].map((m) => ({ type: m.type, media: m.fileId })),
+          ...guard,
         });
-        await api.call('sendMessage', { chat_id: userChatId, text: truncate(payload.text, 4096), ...markup });
+        if (Array.isArray(group)) for (const m of group) await track(m?.message_id);
+        await api.call('sendMessage', { chat_id: userChatId, text: truncate(payload.text, 4096), ...guard, ...markup });
         return { status: 'sent', reason: DELIVERY_REASONS.DELIVERED, error: null };
       } catch (err) {
         const c = classifyError(err);
@@ -141,12 +157,14 @@ export async function sendWelcomeDm({ api, logger, dest, vars, userChatId, chatU
       try {
         const method = primary.type === 'video' ? 'sendVideo' : 'sendPhoto';
         const field = primary.type === 'video' ? 'video' : 'photo';
-        await api.call(method, {
+        const sent = await api.call(method, {
           chat_id: userChatId,
           [field]: primary.fileId,
           caption: truncate(payload.text, 1024),
+          ...guard,
           ...markup,
         });
+        await track(sent?.message_id);
         return { status: 'sent', reason: usedFallback ? 'media_fallback' : DELIVERY_REASONS.DELIVERED, error: null };
       } catch (err) {
         const c = classifyError(err);
@@ -160,6 +178,7 @@ export async function sendWelcomeDm({ api, logger, dest, vars, userChatId, chatU
     await api.call('sendMessage', {
       chat_id: userChatId,
       text: truncate(payload.text, 4096),
+      ...guard,
       ...markup,
     });
     return {
@@ -237,6 +256,7 @@ export async function handleJoinRequest({
     userChatId,
     extraMedia: await getExtraMedia(db, dest.id),
     chatUsername: joinRequest.chat?.username ?? null,
+    ...(await welcomeMediaOptions(db, board, userChatId)),
   });
 
   const row = await findJoinRequest(db, { destinationId: dest.id, userId, requestedAt });
@@ -293,13 +313,16 @@ export async function retryJoinRequestDm({ db, api, logger, board, dest, now = D
     user: { first_name: row.first_name, last_name: row.last_name, username: row.username },
     chat: { title: dest.title, username: null },
   });
+  // Requests recorded before the retry feature have no user_chat_id; for a private chat it equals the user id.
+  const dmChatId = row.user_chat_id ?? row.user_id;
   const result = await sendWelcomeDm({
     api,
     logger,
     dest,
     vars,
-    userChatId: row.user_chat_id,
+    userChatId: dmChatId,
     extraMedia: await getExtraMedia(db, dest.id),
+    ...(await welcomeMediaOptions(db, board, dmChatId)),
   });
 
   const attemptsSoFar = row.dm_attempts + 1;

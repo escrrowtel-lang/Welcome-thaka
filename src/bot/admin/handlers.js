@@ -25,6 +25,7 @@ import { buildTemplateVars, sendWelcomeDm } from '../../services/welcome.js';
 import { storeWelcomeMedia, welcomeMediaFromMessage, clearWelcomeImage, largestPhotoFileId } from '../../services/media.js';
 import { getExtraMedia } from '../../db/repositories/welcomeMedia.js';
 import { isAutoAcceptOn, setAutoAccept } from '../../services/autoAccept.js';
+import { isMediaProtectOn, setMediaProtect, welcomeMediaOptions } from '../../services/mediaProtect.js';
 import {
   LIMITS,
   UserInputError,
@@ -49,7 +50,7 @@ export function createAdminHandlers({ db, board, api, logger, config, runner, ad
     });
 
   const showMenu = async (chatId) => send(chatId, texts.mainMenu(board, runner.isRunning()),
-    keyboards.mainMenu(await isAutoAcceptOn(db, board)));
+    keyboards.mainMenu(await isAutoAcceptOn(db, board), await isMediaProtectOn(db, board)));
 
   async function showDestination(chatId, id) {
     const dest = await getActiveById(db, board, id);
@@ -357,6 +358,7 @@ export function createAdminHandlers({ db, board, api, logger, config, runner, ad
         const result = await sendWelcomeDm({
           api, logger, dest, vars, userChatId: chatId, chatUsername: dest.username ?? null,
           extraMedia: await getExtraMedia(db, dest.id),
+          ...(await welcomeMediaOptions(db, board, chatId)),
         });
         return send(chatId,
           result.status === 'sent' ? 'Preview sent above.' : `Preview could not be sent (${result.reason}).`,
@@ -401,6 +403,13 @@ export function createAdminHandlers({ db, board, api, logger, config, runner, ad
         const on = await isAutoAcceptOn(db, board);
         await setAutoAccept(db, board, !on);
         logger.info('auto-accept toggled', { board, on: !on });
+        return showMenu(chatId);
+      }
+      case 'mp': {
+        // Welcome media: no forwarding/saving, and deleted from the user's chat after a minute.
+        const on = await isMediaProtectOn(db, board);
+        await setMediaProtect(db, board, !on);
+        logger.info('welcome media protection toggled', { board, on: !on });
         return showMenu(chatId);
       }
       case 'hist':
