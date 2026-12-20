@@ -59,6 +59,7 @@ export const keyboards = {
       [btn('🔘 Buttons', `d:${dest.id}:btns`), btn('👀 Preview DM', `d:${dest.id}:prev`)],
       [btn('🗑 Clear media 1', `d:${dest.id}:noimg`), btn('🗑 Clear media 2', `d:${dest.id}:img2rm`)],
       [btn('🔁 Retry DM + accept old pending', `d:${dest.id}:backlog`)],
+      [btn('🔓 Retry stuck approvals (DM sent, never accepted)', `d:${dest.id}:stuckapprove`)],
       [btn('📊 Stats', `d:${dest.id}:stats`)],
       [btn('🗄 Remove (archive)', `d:${dest.id}:rm`)],
       [btn('⬅️ Destinations', 'dests'), btn('⬅️ Main menu', 'menu')],
@@ -74,6 +75,12 @@ export const keyboards = {
   confirmBacklog: (id) => ({
     inline_keyboard: [
       [btn('Yes, retry + accept them', `d:${id}:backlogok`), btn('No, go back', `d:${id}`)],
+    ],
+  }),
+
+  confirmStuckApprove: (id) => ({
+    inline_keyboard: [
+      [btn('Yes, retry accepting them', `d:${id}:stuckapproveok`), btn('No, go back', `d:${id}`)],
     ],
   }),
 

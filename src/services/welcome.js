@@ -7,7 +7,8 @@
 import { DELIVERY_REASONS, classifyError } from '../telegram/errors.js';
 import { findActiveByChatId } from '../db/repositories/destinations.js';
 import {
-  findJoinRequest, insertJoinRequestIfNew, setDmResult, clearRetry, markAutoAccepted,
+  findJoinRequest, insertJoinRequestIfNew, setDmResult,
+  recordApproveAttempt,
 } from '../db/repositories/joinRequests.js';
 import { getExtraMedia } from '../db/repositories/welcomeMedia.js';
 import { truncate, isSafeHttpsUrl } from './validation.js';
@@ -18,6 +19,12 @@ import { isAutoAcceptOn } from './autoAccept.js';
 // approve the request anyway so the user is not stuck behind a DM Telegram will not deliver.
 export const DM_RETRY_DELAY_MS = 30_000;
 export const MAX_DM_ATTEMPTS = 2;
+
+// If the approveChatJoinRequest call itself fails after the DM step is done (rate
+// limit, network blip, Telegram error), retry just that call — up to this many times,
+// spaced the same as a DM retry — before giving up and logging it loudly instead of
+// losing the request silently.
+export const MAX_APPROVE_ATTEMPTS = 5;
 
 export const DEFAULT_WELCOME_TEXT = [
   'Hello {first_name}!',
@@ -213,6 +220,32 @@ export async function approveAfterDm({ api, logger, board, joinRequest, destinat
   }
 }
 
+/**
+ * Approves a request after its welcome DM step is done. If the approve call itself
+ * fails, this does NOT drop the request: it schedules a retry of just the approve
+ * (no DM resend), up to MAX_APPROVE_ATTEMPTS, and logs an error if it keeps failing
+ * past that so it is never silently lost.
+ */
+async function approveOrScheduleRetry({ db, api, logger, board, chatId, userId, destinationId, row, now }) {
+  const approved = await approveAfterDm({
+    api, logger, board, joinRequest: { chat: { id: chatId }, from: { id: Number(userId) } }, destinationId,
+  });
+  if (approved) {
+    await recordApproveAttempt(db, row.id, { approved: true, now: Date.now() });
+    return { approved: true, gaveUp: false };
+  }
+  const attemptsSoFar = (row.approve_attempts ?? 0) + 1;
+  if (attemptsSoFar >= MAX_APPROVE_ATTEMPTS) {
+    await recordApproveAttempt(db, row.id, { approved: false, nextRetryAt: null, now: Date.now() });
+    logger.error('approve kept failing after the welcome DM step; giving up on retrying automatically — check this request in the group', {
+      board, destination_id: destinationId, user_id: String(userId), attempts: attemptsSoFar,
+    });
+    return { approved: false, gaveUp: true };
+  }
+  await recordApproveAttempt(db, row.id, { approved: false, nextRetryAt: now + DM_RETRY_DELAY_MS, now: Date.now() });
+  return { approved: false, gaveUp: false };
+}
+
 export async function handleJoinRequest({
   db, api, logger, board, botKey = null, now = Date.now(),
 }, joinRequest) {
@@ -277,16 +310,18 @@ export async function handleJoinRequest({
   let autoAccept = 'off';
   if (autoAcceptOn) {
     if (result.status === 'sent' || (result.status === 'skipped' && result.reason === 'no_private_chat')) {
-      const approved = await approveAfterDm({ api, logger, board, joinRequest, destinationId: dest.id });
-      if (approved) await markAutoAccepted(db, row.id, Date.now());
-      autoAccept = approved ? 'approved' : 'approve_failed';
+      const outcome = await approveOrScheduleRetry({
+        db, api, logger, board, chatId: joinRequest.chat.id, userId, destinationId: dest.id, row, now,
+      });
+      autoAccept = outcome.approved ? 'approved' : (outcome.gaveUp ? 'approve_gave_up' : 'approve_failed_will_retry');
     } else if (willRetry) {
       autoAccept = 'dm_retry_scheduled';
     } else if (result.status === 'failed') {
       // Out of retries right here (e.g. MAX_DM_ATTEMPTS reached on the very first try): approve anyway.
-      const approved = await approveAfterDm({ api, logger, board, joinRequest, destinationId: dest.id });
-      if (approved) await markAutoAccepted(db, row.id, Date.now());
-      autoAccept = approved ? 'approved_after_dm_failed' : 'approve_failed';
+      const outcome = await approveOrScheduleRetry({
+        db, api, logger, board, chatId: joinRequest.chat.id, userId, destinationId: dest.id, row, now,
+      });
+      autoAccept = outcome.approved ? 'approved_after_dm_failed' : (outcome.gaveUp ? 'approve_gave_up' : 'approve_failed_will_retry');
     }
   }
 
@@ -306,9 +341,18 @@ export async function handleJoinRequest({
  * Retries a welcome DM for one due `join_requests` row (see findDueRetries). Called by the
  * retry scheduler, never from handleJoinRequest directly.
  * `row` must include its destination's chat_id (findDueRetries already joins it in).
- * @returns {Promise<{outcome: 'dm_sent' | 'approved' | 'approve_failed' | 'retry_scheduled'}>}
+ * @returns {Promise<{outcome: 'approved' | 'approve_retry_scheduled' | 'approve_gave_up' | 'retry_scheduled'}>}
  */
 export async function retryJoinRequestDm({ db, api, logger, board, dest, now = Date.now() }, row) {
+  if (row.approve_pending) {
+    // The welcome DM step is already done (delivered, or correctly skipped); only the
+    // approve call keeps failing. Retry just that — never resend the DM.
+    const outcome = await approveOrScheduleRetry({
+      db, api, logger, board, chatId: dest.chat_id, userId: row.user_id, destinationId: dest.id, row, now,
+    });
+    return { outcome: outcome.approved ? 'approved' : (outcome.gaveUp ? 'approve_gave_up' : 'approve_retry_scheduled') };
+  }
+
   const vars = buildTemplateVars({
     user: { first_name: row.first_name, last_name: row.last_name, username: row.username },
     chat: { title: dest.title, username: null },
@@ -338,12 +382,11 @@ export async function retryJoinRequestDm({ db, api, logger, board, dest, now = D
   });
 
   if (result.status === 'sent') {
-    const approved = await approveAfterDm({
-      api, logger, board, joinRequest: { chat: { id: dest.chat_id }, from: { id: Number(row.user_id) } }, destinationId: dest.id,
+    const outcome = await approveOrScheduleRetry({
+      db, api, logger, board, chatId: dest.chat_id, userId: row.user_id, destinationId: dest.id, row, now,
     });
-    if (approved) await markAutoAccepted(db, row.id, Date.now());
-    logger.info('join request DM retried', { board, destination_id: dest.id, outcome: 'dm_sent', approved });
-    return { outcome: approved ? 'approved' : 'approve_failed' };
+    logger.info('join request DM retried', { board, destination_id: dest.id, outcome: 'dm_sent', approved: outcome.approved });
+    return { outcome: outcome.approved ? 'approved' : (outcome.gaveUp ? 'approve_gave_up' : 'approve_retry_scheduled') };
   }
 
   if (willRetryAgain) {
@@ -351,12 +394,10 @@ export async function retryJoinRequestDm({ db, api, logger, board, dest, now = D
     return { outcome: 'retry_scheduled' };
   }
 
-  // Out of retries: approve anyway so the user is not stuck behind a DM Telegram will not deliver.
-  const approved = await approveAfterDm({
-    api, logger, board, joinRequest: { chat: { id: dest.chat_id }, from: { id: Number(row.user_id) } }, destinationId: dest.id,
+  // Out of DM retries (or DM was skipped): approve anyway so the user is not stuck behind a DM Telegram will not deliver.
+  const outcome = await approveOrScheduleRetry({
+    db, api, logger, board, chatId: dest.chat_id, userId: row.user_id, destinationId: dest.id, row, now,
   });
-  if (approved) await markAutoAccepted(db, row.id, Date.now());
-  else await clearRetry(db, row.id); // stop retrying even if the approve call itself failed
-  logger.info('join request DM retries exhausted', { board, destination_id: dest.id, approved });
-  return { outcome: approved ? 'approved' : 'approve_failed' };
+  logger.info('join request DM retries exhausted', { board, destination_id: dest.id, approved: outcome.approved });
+  return { outcome: outcome.approved ? 'approved' : (outcome.gaveUp ? 'approve_gave_up' : 'approve_retry_scheduled') };
 }

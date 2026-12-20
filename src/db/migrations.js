@@ -274,4 +274,20 @@ export const MIGRATIONS = [
       CREATE INDEX scheduled_deletes_due ON scheduled_deletes (delete_at);
     `,
   },
+  {
+    version: 12,
+    name: 'approve_retry',
+    // Bug fix: a welcome DM could be delivered (or correctly skipped) and then the
+    // approve call itself fail (rate limit, network blip, Telegram error) — until
+    // now that silently dropped the request forever: no error shown
+    // to the admin, no retry, and it was invisible to the DM-backlog tooling since
+    // dm_status was already 'sent'/'skipped', not 'failed'. approve_pending/
+    // approve_attempts let the retry scheduler retry just the approve call (without
+    // re-sending the DM) and give up loudly (logged) after a few tries instead of
+    // silently. See queueStuckApprovals for recovering requests this already hit.
+    up: `
+      ALTER TABLE join_requests ADD COLUMN approve_pending INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE join_requests ADD COLUMN approve_attempts INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ];

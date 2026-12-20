@@ -5,7 +5,10 @@ import { keyboards, texts } from './panel.js';
 import { isAdminId } from '../auth.js';
 import { isAnyAdmin } from '../../services/admins.js';
 import { buildStats, buildDestinationStats } from '../../services/stats.js';
-import { recentJoinRequests, countBacklog, queueExistingFailedRetries } from '../../db/repositories/joinRequests.js';
+import {
+  recentJoinRequests, countBacklog, queueExistingFailedRetries,
+  countStuckApprovals, queueStuckApprovals,
+} from '../../db/repositories/joinRequests.js';
 import {
   archiveDestination,
   countActive,
@@ -377,6 +380,22 @@ export function createAdminHandlers({ db, board, api, logger, config, runner, ad
         return send(chatId,
           queued > 0
             ? `Queued ${queued} request(s). They'll be retried and accepted automatically over the next minute or two — no need to wait here.`
+            : 'Nothing left to queue (someone else may have just triggered this).',
+          keyboards.destinationDetail(dest));
+      }
+      case 'stuckapprove': {
+        const n = await countStuckApprovals(db, id);
+        if (n === 0) return send(chatId, 'Nothing stuck here — every request whose DM went through was accepted.', keyboards.destinationDetail(dest));
+        return send(chatId,
+          `${n} request(s) here got the welcome DM but were never accepted in the group — the accept call itself kept failing (rate limit, network, etc). Retry accepting all of them now?`,
+          keyboards.confirmStuckApprove(id));
+      }
+      case 'stuckapproveok': {
+        const queued = await queueStuckApprovals(db, id, { now: now() });
+        logger.info('stuck-approval retry queued from panel', { destination_id: id, queued });
+        return send(chatId,
+          queued > 0
+            ? `Queued ${queued} request(s) to be accepted. Give it a minute or two.`
             : 'Nothing left to queue (someone else may have just triggered this).',
           keyboards.destinationDetail(dest));
       }
