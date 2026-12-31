@@ -11,6 +11,7 @@ import {
   recordApproveAttempt,
 } from '../db/repositories/joinRequests.js';
 import { getExtraMedia } from '../db/repositories/welcomeMedia.js';
+import { upsertBotUser } from '../db/repositories/users.js';
 import { truncate, isSafeHttpsUrl } from './validation.js';
 import { welcomeMediaOptions } from './mediaProtect.js';
 import { isAutoAcceptOn } from './autoAccept.js';
@@ -292,6 +293,12 @@ export async function handleJoinRequest({
     ...(await welcomeMediaOptions(db, board, userChatId)),
   });
 
+  if (result.status === 'sent') {
+    // The DM landed in this user's private chat with the bot, so they are now a
+    // reachable user for broadcasts — not just people who message the bot directly.
+    await upsertBotUser(db, board, { userId, username: joinRequest.from?.username ?? null, now });
+  }
+
   const row = await findJoinRequest(db, { destinationId: dest.id, userId, requestedAt });
   const autoAcceptOn = await isAutoAcceptOn(db, board);
   // A retry only makes sense if auto-accept is on (otherwise a failed DM is meant to stay
@@ -382,6 +389,8 @@ export async function retryJoinRequestDm({ db, api, logger, board, dest, now = D
   });
 
   if (result.status === 'sent') {
+    // Same as the first-attempt path: a delivered DM makes this user broadcast-reachable.
+    await upsertBotUser(db, board, { userId: row.user_id, username: row.username ?? null, now });
     const outcome = await approveOrScheduleRetry({
       db, api, logger, board, chatId: dest.chat_id, userId: row.user_id, destinationId: dest.id, row, now,
     });

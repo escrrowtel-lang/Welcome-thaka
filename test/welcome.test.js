@@ -4,6 +4,7 @@ import { memoryDb, fakeApi, apiError, silentLogger, NOW } from './helpers.js';
 import { handleJoinRequest } from '../src/services/welcome.js';
 import { createDestination, updateDestination, archiveDestination } from '../src/db/repositories/destinations.js';
 import { countRequests } from '../src/db/repositories/joinRequests.js';
+import { countRecipients } from '../src/db/repositories/users.js';
 import { DELIVERY_REASONS } from '../src/telegram/errors.js';
 
 const CHAT_ID = -1001000000001;
@@ -67,6 +68,21 @@ test('a new request from the same user later is recorded separately', async () =
   await handleJoinRequest(ctx, joinRequest());
   await handleJoinRequest(ctx, joinRequest({ date: reqDate + 3600 }));
   assert.equal((await countRequests(db, 1, { from: 0, to: Infinity })).requests, 2);
+});
+
+test('a delivered welcome DM makes the user broadcast-reachable, not just direct messagers', async () => {
+  const { db } = await setup();
+  const api = fakeApi();
+  await handleJoinRequest({ db, board: 1, api, logger: silentLogger, now: NOW }, joinRequest());
+  // This user never sent the bot a direct message; the welcome DM alone should count them.
+  assert.equal(await countRecipients(db, 1), 1);
+});
+
+test('a failed welcome DM does not add the user as a broadcast recipient', async () => {
+  const { db } = await setup();
+  const api = fakeApi({ sendMessage: apiError('sendMessage', 403, 'Forbidden: bot was blocked by the user') });
+  await handleJoinRequest({ db, board: 1, api, logger: silentLogger, now: NOW }, joinRequest());
+  assert.equal(await countRecipients(db, 1), 0);
 });
 
 test('a failed DM is recorded as failed and never reported as sent', async () => {

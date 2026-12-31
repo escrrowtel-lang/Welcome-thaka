@@ -297,6 +297,18 @@ export function createAdminHandlers({ db, board, api, logger, config, runner, ad
           keyboards.backToMenu());
       }
       logger.info('broadcast started', { broadcast_id: id, total: result.total });
+      result.promise.then(async (outcome) => {
+        const attempted = outcome.sent + outcome.failed;
+        const pct = attempted > 0 ? Math.round((outcome.sent / attempted) * 100) : 0;
+        const summary = outcome.status === 'completed'
+          ? `Broadcast #${id} finished: ${outcome.sent}/${attempted} delivered (${pct}%), ${outcome.failed} failed.`
+          : `Broadcast #${id} stopped early (interrupted): ${outcome.sent}/${attempted} delivered (${pct}%) so far, ${outcome.failed} failed.`;
+        try {
+          await send(chatId, summary, keyboards.backToMenu());
+        } catch (err) {
+          logger.warn('could not send broadcast summary to admin', { broadcast_id: id, error: err });
+        }
+      });
       return send(chatId,
         `Broadcast #${id} started for ${result.total} reachable users. You will get a summary when it finishes.`,
         keyboards.backToMenu());

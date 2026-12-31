@@ -5,6 +5,7 @@ import { memoryDb, fakeApi, apiError, silentLogger, NOW } from './helpers.js';
 import { handleJoinRequest, retryJoinRequestDm, DM_RETRY_DELAY_MS, MAX_DM_ATTEMPTS } from '../src/services/welcome.js';
 import { createDestination, updateDestination, getById as getDestinationById } from '../src/db/repositories/destinations.js';
 import { findDueRetries, countBacklog, queueExistingFailedRetries } from '../src/db/repositories/joinRequests.js';
+import { countRecipients } from '../src/db/repositories/users.js';
 import { setAutoAccept } from '../src/services/autoAccept.js';
 import { createJoinRequestRetryScheduler } from '../src/services/joinRequestRetryScheduler.js';
 
@@ -59,6 +60,7 @@ test('retryJoinRequestDm: DM succeeds on retry, request is approved', async () =
   assert.equal(result.outcome, 'approved');
   assert.deepEqual(okApi.methods(), ['sendMessage', 'approveChatJoinRequest']);
   assert.equal((await findDueRetries(db, { now: NOW + 10 * DM_RETRY_DELAY_MS })).length, 0, 'no further retry scheduled');
+  assert.equal(await countRecipients(db, 1), 1, 'DM delivered on retry makes the user broadcast-reachable');
 });
 
 test('retryJoinRequestDm: DM fails again and attempts are exhausted, approved anyway', async () => {
