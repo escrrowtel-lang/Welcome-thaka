@@ -80,6 +80,43 @@ test('a broadcast is only sent to the admin-visible draft and cancel stops it', 
   assert.equal((await getBroadcast(db, draft.id)).status, 'cancelled');
 });
 
+test('onProgress fires per batch with live totals and once more at completion', async () => {
+  const db = await memoryDb();
+  await seedUsers(db, [1, 2, 3]);
+  const draft = await createBroadcastDraft(db, 1, { adminId: 9, kind: 'text', text: 'Hi', now: NOW });
+  const api = fakeApi({
+    sendMessage: (p) => {
+      if (String(p.chat_id) === '2') throw apiError('sendMessage', 403, 'Forbidden: bot was blocked by the user');
+      return { message_id: 1 };
+    },
+  });
+  const ticks = [];
+  const runner = new BroadcastRunner({ board: 1, db, api, logger: silentLogger, perSecond: 30, sleep: noSleep, now: () => NOW });
+  const started = await runner.start(draft.id, { onProgress: (t) => ticks.push(t) });
+  await started.promise;
+
+  assert.ok(ticks.length >= 1, 'at least the final tick fired');
+  const last = ticks[ticks.length - 1];
+  assert.equal(last.status, 'completed');
+  assert.equal(last.sent, 2);
+  assert.equal(last.failed, 1);
+  assert.equal(last.total, 3);
+  assert.equal(last.broadcastId, draft.id);
+});
+
+test('a throwing onProgress callback never breaks delivery', async () => {
+  const db = await memoryDb();
+  await seedUsers(db, [1]);
+  const draft = await createBroadcastDraft(db, 1, { adminId: 9, kind: 'text', text: 'Hi', now: NOW });
+  const runner = new BroadcastRunner({ board: 1, db, api: fakeApi(), logger: silentLogger, perSecond: 30, sleep: noSleep, now: () => NOW });
+  const started = await runner.start(draft.id, {
+    onProgress: () => { throw new Error('admin chat is unreachable'); },
+  });
+  const result = await started.promise;
+  assert.equal(result.sent, 1);
+  assert.equal(result.status, 'completed');
+});
+
 test('a broadcast left sending by a restart is marked interrupted', async () => {
   const db = await memoryDb();
   const draft = await createBroadcastDraft(db, 1, { adminId: 9, kind: 'text', text: 'Hi', now: NOW });

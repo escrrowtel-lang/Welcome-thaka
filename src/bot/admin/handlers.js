@@ -288,7 +288,28 @@ export function createAdminHandlers({ db, board, api, logger, config, runner, ad
       return send(chatId, `Broadcast #${id} cancelled. Nothing was sent.`, keyboards.backToMenu());
     }
     if (decision === 'ok') {
-      const result = await runner.start(id);
+      // Reserved before runner.start() so onProgress has somewhere to report to even if a
+      // batch finishes before the initial message below comes back with its message_id.
+      const progress = { messageId: null, queued: [] };
+      const renderProgress = ({ sent, failed, total, status }) => {
+        const attempted = sent + failed;
+        const pct = attempted > 0 ? Math.round((sent / attempted) * 100) : 0;
+        if (status === 'completed') return `Broadcast #${id} finished: ${sent}/${attempted} delivered (${pct}%) of ${total} reachable, ${failed} failed.`;
+        if (status === 'interrupted') return `Broadcast #${id} stopped early (interrupted): ${sent}/${attempted} delivered (${pct}%) of ${total} reachable so far, ${failed} failed.`;
+        return `Broadcast #${id} sending: ${sent}/${total} delivered (${pct}%), ${failed} failed so far.`;
+      };
+      const onProgress = async (update) => {
+        if (progress.messageId == null) {
+          // The initial message hasn't come back yet; the next tick will show up-to-date numbers anyway.
+          progress.queued.push(update);
+          return;
+        }
+        await api.call('editMessageText', {
+          chat_id: chatId, message_id: progress.messageId, text: renderProgress(update),
+        });
+      };
+
+      const result = await runner.start(id, { onProgress });
       if (!result.started) {
         return send(chatId,
           result.reason === 'another_broadcast_running'
@@ -297,21 +318,22 @@ export function createAdminHandlers({ db, board, api, logger, config, runner, ad
           keyboards.backToMenu());
       }
       logger.info('broadcast started', { broadcast_id: id, total: result.total });
-      result.promise.then(async (outcome) => {
-        const attempted = outcome.sent + outcome.failed;
-        const pct = attempted > 0 ? Math.round((outcome.sent / attempted) * 100) : 0;
-        const summary = outcome.status === 'completed'
-          ? `Broadcast #${id} finished: ${outcome.sent}/${attempted} delivered (${pct}%), ${outcome.failed} failed.`
-          : `Broadcast #${id} stopped early (interrupted): ${outcome.sent}/${attempted} delivered (${pct}%) so far, ${outcome.failed} failed.`;
-        try {
-          await send(chatId, summary, keyboards.backToMenu());
-        } catch (err) {
-          logger.warn('could not send broadcast summary to admin', { broadcast_id: id, error: err });
+
+      const initialText = `Broadcast #${id} sending: 0/${result.total} delivered (0%), 0 failed so far.`;
+      send(chatId, initialText, keyboards.backToMenu()).then(async (msg) => {
+        progress.messageId = msg?.message_id ?? null;
+        if (progress.messageId == null) return;
+        for (const queued of progress.queued) {
+          try {
+            // eslint-disable-next-line no-await-in-loop
+            await onProgress(queued);
+          } catch (err) {
+            logger.warn('could not update broadcast progress message', { broadcast_id: id, error: err });
+          }
         }
-      });
-      return send(chatId,
-        `Broadcast #${id} started for ${result.total} reachable users. You will get a summary when it finishes.`,
-        keyboards.backToMenu());
+      }).catch((err) => logger.warn('could not send initial broadcast progress message', { broadcast_id: id, error: err }));
+
+      return undefined;
     }
     return showMenu(chatId);
   }

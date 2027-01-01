@@ -45,22 +45,37 @@ export class BroadcastRunner {
   /**
    * Starts a draft broadcast in the background. Returns { started, reason }.
    * Duplicate confirmations for the same draft are rejected by the database claim.
+   *
+   * `onProgress`, if given, is called with { sent, failed, total, status } after
+   * every batch (status: 'progress') and once more when the run ends (status:
+   * 'completed' or 'interrupted') — so a caller can keep a single admin-facing
+   * message updated live, not just report a summary at the very end. A failure in
+   * onProgress itself never affects delivery: errors are caught and logged.
    */
-  async start(broadcastId) {
+  async start(broadcastId, { onProgress = null } = {}) {
     if (this.active) return { started: false, reason: 'another_broadcast_running' };
     const total = await countRecipients(this.db, this.board);
     if (!(await claimForSending(this.db, broadcastId, { total, now: this.now() }))) {
       return { started: false, reason: 'not_a_draft' };
     }
     this.activeId = broadcastId;
-    this.active = this.execute(broadcastId).finally(() => {
+    this.active = this.execute(broadcastId, { onProgress, total }).finally(() => {
       this.active = null;
       this.activeId = null;
     });
     return { started: true, total, promise: this.active };
   }
 
-  async execute(broadcastId) {
+  async reportProgress(onProgress, payload) {
+    if (!onProgress) return;
+    try {
+      await onProgress(payload);
+    } catch (err) {
+      this.logger.warn('broadcast onProgress callback failed', { broadcast_id: payload.broadcastId, error: err });
+    }
+  }
+
+  async execute(broadcastId, { onProgress = null, total = 0 } = {}) {
     const broadcast = await getBroadcast(this.db, broadcastId);
     let sent = 0;
     let failed = 0;
@@ -79,14 +94,17 @@ export class BroadcastRunner {
 
         afterUserId = batch[batch.length - 1];
         await updateBroadcastProgress(this.db, broadcastId, { sent, failed });
+        await this.reportProgress(onProgress, { broadcastId, sent, failed, total, status: 'progress' });
       }
       await finishBroadcast(this.db, broadcastId, { status: 'completed', sent, failed, now: this.now() });
       this.logger.info('broadcast completed', { broadcast_id: broadcastId, sent, failed });
+      await this.reportProgress(onProgress, { broadcastId, sent, failed, total, status: 'completed' });
       return { sent, failed, status: 'completed' };
     } catch (err) {
       await updateBroadcastProgress(this.db, broadcastId, { sent, failed });
       await finishBroadcast(this.db, broadcastId, { status: 'interrupted', sent, failed, now: this.now() });
       this.logger.error('broadcast interrupted', { broadcast_id: broadcastId, error: err });
+      await this.reportProgress(onProgress, { broadcastId, sent, failed, total, status: 'interrupted' });
       return { sent, failed, status: 'interrupted' };
     }
   }
