@@ -29,3 +29,30 @@ export async function recipientBatch(db, board, { afterUserId = '', limit = 25 }
     LIMIT ?`, [board, String(afterUserId), limit]);
   return rows.map((r) => r.user_id);
 }
+
+/**
+ * One-off reconciliation: adds every user whose welcome DM was ever delivered
+ * (dm_status = 'sent' in join_requests) but who is still missing from bot_users —
+ * i.e. everyone who only ever came through a join request, from before the
+ * join-request-upserts-bot_users fix existed. Never touches a user already in
+ * bot_users (so an existing blocked_at is never reset by this). Returns the
+ * number of rows actually inserted.
+ */
+export async function backfillFromJoinRequests(db, board) {
+  const { changes } = await db.run(`
+    INSERT INTO bot_users (board_no, user_id, username, first_seen_at, last_seen_at, blocked_at)
+    SELECT
+      jr.board_no,
+      jr.user_id,
+      (SELECT jr2.username FROM join_requests jr2
+       WHERE jr2.board_no = jr.board_no AND jr2.user_id = jr.user_id AND jr2.dm_status = 'sent'
+       ORDER BY jr2.dm_attempted_at DESC LIMIT 1) AS username,
+      MIN(jr.dm_attempted_at),
+      MAX(jr.dm_attempted_at),
+      NULL
+    FROM join_requests jr
+    WHERE jr.dm_status = 'sent' AND jr.board_no = ?
+    GROUP BY jr.board_no, jr.user_id
+    ON CONFLICT (board_no, user_id) DO NOTHING`, [board]);
+  return Number(changes ?? 0);
+}
